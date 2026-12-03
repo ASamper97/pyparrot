@@ -1,3 +1,47 @@
+# pyparrot con soporte para Windows (fork de ASamper97)
+
+Este fork sustituye bluepy (solo Linux) por [bleak](https://github.com/hbldh/bleak) en la conexión Bluetooth LE
+de los minidrones (Mambo, Swing). Funciona en **Windows 10/11, Linux y macOS** y permite **controlar varios Mambo a la vez**
+desde Python normal (un bucle asyncio compartido en segundo plano).
+
+## Instalación
+
+```
+pip install -e .          # instala también bleak, untangle y zeroconf
+```
+
+## Uso rápido
+
+1. Enciende los Mambo (sin cámara FPV y sin conectarlos al móvil) y busca sus direcciones:
+   ```
+   python -m pyparrot.scripts.findMinidrone
+   ```
+2. Primera prueba **sin volar** (conecta, lee batería y desconecta):
+   ```
+   python examples/demoMamboSwarm.py --dry-run DIR1 DIR2
+   ```
+3. Vuelo de prueba en interior, espacio despejado y ~2 m entre drones (Ctrl+C aterriza todos):
+   ```
+   python examples/demoMamboSwarm.py --hover 5 DIR1 DIR2
+   ```
+   Si algún dron no conecta o tiene menos de 30 % de batería, no despega ninguno.
+
+Los scripts de pyparrot existentes funcionan sin cambios con `Mambo(direccion, use_wifi=False)`.
+
+## Cambios respecto al original
+
+- `pyparrot/networking/bleConnection.py`: reescrito con bleak, misma API pública.
+- `pyparrot/scripts/findMinidrone.py`: escáner con bleak (sin sudo).
+- `examples/demoMamboSwarm.py`: demo de enjambre (conexión en paralelo, despegue/aterrizaje sincronizados).
+- Corregido: el parser XML no funcionaba con versiones actuales de `untangle`.
+- Corregido: la batería del Mambo nunca se actualizaba (siempre 100 %).
+- `setup.py`: dependencias `bleak` y `zeroconf`, Python >= 3.9.
+- `tests/test_ble_mock.py`: pruebas sin hardware con un Mambo simulado (`python -m pytest tests`).
+
+**Pendiente:** probarlo con drones reales. Las pruebas actuales usan un dron simulado.
+
+---
+
 # pyparrot
 Python interface for Parrot Drones
 
