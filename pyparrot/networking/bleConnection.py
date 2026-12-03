@@ -330,7 +330,16 @@ class BLEConnection:
                     await client.disconnect()
                 except Exception:
                     pass
-        raise last_error
+
+        # last resort: let bleak find the device by its address on its own
+        client = BleakClient(self.address, disconnected_callback=self._on_disconnect, timeout=self.scan_timeout)
+        self.drone_connection = client
+        try:
+            await client.connect()
+            return client
+        except BleakError as e:
+            color_print("connect by address string failed: %s" % e, "WARN")
+            raise last_error or e
 
     async def _async_perform_handshake(self, receive_channel_by_uuid):
         """
