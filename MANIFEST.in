@@ -1,2 +1,3 @@
 include pyparrot/commandsandsensors/*.xml
 include pyparrot/utils/*.sdp
+include pyparrot/panel/*.html

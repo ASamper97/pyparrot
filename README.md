@@ -16,6 +16,20 @@ pip install -e .          # instala también bleak, untangle y zeroconf
 2. `1_buscar_drones.bat`: muestra las direcciones de los Mambo encendidos.
 3. `2_prueba_sin_volar.bat`: conecta, lee batería y desconecta.
 4. `3_volar.bat`: vuelo de prueba (pide confirmación antes de despegar).
+5. `4_panel.bat`: **panel de control visual** en el navegador (drones reales).
+6. `5_panel_simulado.bat`: el mismo panel con 5 drones simulados, para practicar sin hardware.
+
+## Panel de control visual
+
+`python -m pyparrot.panel` (o `--simulado`) abre http://127.0.0.1:8765 con:
+
+- Buscar drones, conectar/desconectar y ponerles nombre (se guarda en `drones.json`).
+- Tarjeta por dron con estado de vuelo, batería y señal.
+- Despegar con lista de comprobación previa, vuelo de prueba con aterrizaje automático, giros de 90°.
+- **ATERRIZAR TODOS** (botón o barra espaciadora) y corte de motores manteniendo pulsado 1 s.
+- No despega si un dron no está conectado, no está en tierra o tiene poca batería.
+- Si la página deja de comunicarse 5 s con drones en vuelo, aterrizan todos.
+- Al cerrar la ventana del panel, los drones aterrizan y se desconectan.
 
 ## Uso rápido desde terminal
 
