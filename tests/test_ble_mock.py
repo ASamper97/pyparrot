@@ -72,8 +72,9 @@ class FakeScanner:
 
 
 class FakeClient:
-    def __init__(self, device, disconnected_callback=None):
+    def __init__(self, device, disconnected_callback=None, **kwargs):
         self.drone = DRONES[device.address]
+        self.kwargs = kwargs
         self.disconnected_callback = disconnected_callback
         self.services = build_services()
         self.is_connected = False
@@ -237,3 +238,13 @@ def test_swarm_of_five_in_parallel_threads():
     # each drone only received its own commands
     for a in addrs:
         assert any(u.startswith("9a66fa0b") for u, _ in DRONES[a].writes)
+
+
+def test_windows_uses_random_address_type(monkeypatch):
+    # Parrot minidrones use a random BLE address: on Windows it must be passed to WinRT
+    monkeypatch.setattr(blec.sys, "platform", "win32")
+    d = add_drone("AA:00:00:00:00:07")
+    m = Mambo("AA:00:00:00:00:07")
+    assert m.connect(3)
+    assert d.client.kwargs == {"winrt": {"address_type": "random"}}
+    m.disconnect()

@@ -20,6 +20,7 @@ Original bluepy version: Amy McGovern. bleak port: ASamper97 fork.
 import asyncio
 import queue
 import struct
+import sys
 import threading
 import time
 
@@ -90,6 +91,7 @@ class BLEConnection:
         self.drone_connection = None
         self._connected = False
         self._closing = False
+        self.last_error = None
 
         # notifications received by the BLE loop, processed in smart_sleep
         self._notification_queue = queue.Queue()
@@ -208,6 +210,7 @@ class BLEConnection:
                 self._connect()
                 return True
             except _BLE_ERRORS as e:
+                self.last_error = str(e) or e.__class__.__name__
                 color_print("connection attempt %d/%d to %s failed: %s" % (try_num, num_retries, self.address, e),
                             "WARN")
                 self._close_client_quietly()
@@ -255,9 +258,7 @@ class BLEConnection:
         if device is None:
             raise BleakError("minidrone %s not found (is it on and not connected to a phone?)" % self.address)
 
-        client = BleakClient(device, disconnected_callback=self._on_disconnect)
-        self.drone_connection = client
-        await client.connect()
+        client = await self._async_open_client(device)
         self._connected = True
         color_print("connected!  Asking for services and characteristics", "SUCCESS")
 
@@ -301,6 +302,35 @@ class BLEConnection:
             raise BleakError("minidrone %s is missing BLE characteristics: %s" % (self.address, ", ".join(missing)))
 
         await self._async_perform_handshake(receive_channel_by_uuid)
+
+    async def _async_open_client(self, device):
+        """
+        Open the BLE connection. Parrot minidrones use a *random* BLE address (bluepy needed
+        addrType="random" too); on Windows the address type has to be given explicitly or
+        WinRT reports "Device ... was not found". Try random first, then public.
+        """
+        if sys.platform != "win32":
+            client = BleakClient(device, disconnected_callback=self._on_disconnect)
+            self.drone_connection = client
+            await client.connect()
+            return client
+
+        last_error = None
+        for address_type in ("random", "public"):
+            client = BleakClient(device, disconnected_callback=self._on_disconnect,
+                                 winrt={"address_type": address_type})
+            self.drone_connection = client
+            try:
+                await client.connect()
+                return client
+            except BleakError as e:
+                last_error = e
+                color_print("connect with %s address type failed: %s" % (address_type, e), "WARN")
+                try:
+                    await client.disconnect()
+                except Exception:
+                    pass
+        raise last_error
 
     async def _async_perform_handshake(self, receive_channel_by_uuid):
         """

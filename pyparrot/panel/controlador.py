@@ -106,9 +106,11 @@ class Dron:
         try:
             self.mambo = Mambo(self.address, use_wifi=False)
             if not self.mambo.connect(num_retries=3):
+                motivo = getattr(self.mambo.drone_connection, "last_error", None) or "sin detalle"
                 self.estado = "error"
-                self.error = "No se pudo conectar"
-                self.c.log("error", "%s: no se pudo conectar. ¿Está encendido y sin conectar al móvil?" % nombre)
+                self.error = "No se pudo conectar: %s" % motivo
+                self.c.log("error", "%s: no se pudo conectar (%s). ¿Está encendido y sin conectar al móvil?"
+                           % (nombre, motivo))
                 return
             self.estado = "conectado"
             self.c.log("ok", "%s: conectado" % nombre)
