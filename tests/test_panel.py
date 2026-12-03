@@ -16,6 +16,7 @@ def ctl(monkeypatch, tmp_path):
     monkeypatch.setattr(blec, "BleakScanner", simulador.SimScanner)
     monkeypatch.setattr(blec, "BleakClient", simulador.SimClient)
     simulador.crear_drones(3)
+    monkeypatch.chdir(tmp_path)
     c = Controlador(archivo_etiquetas=str(tmp_path / "d.json"), simulado=True)
     yield c
     c.cerrar()
@@ -44,6 +45,11 @@ def test_buscar_conectar_vuelo_de_prueba(ctl):
     assert ctl.despegar(addrs, segundos=1)["ok"]
     assert esperar(lambda: todos(ctl, "vuelo", "hovering"))
     assert esperar(lambda: todos(ctl, "vuelo", "landed"), timeout=10)   # aterrizan solos
+    # el registro CSV tiene conexión, orden de despegue y cambios de estado de cada dron
+    texto = open(ctl.registro.ruta, encoding="utf-8-sig").read()
+    for palabra in ("busqueda", "conectado", "orden_despegue", "landed -> takingoff", "takingoff -> hovering",
+                    "hovering -> landing", "landing -> landed", "fin_vuelo_prueba"):
+        assert palabra in texto, palabra
 
 
 def test_aterrizar_todos_y_bateria_baja(ctl):
