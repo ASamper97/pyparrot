@@ -10,7 +10,14 @@ desde Python normal (un bucle asyncio compartido en segundo plano).
 pip install -e .          # instala también bleak, untangle y zeroconf
 ```
 
-## Uso rápido
+## En Windows, con doble clic
+
+1. `0_instalar.bat`: comprueba Python, crea el entorno, instala, pasa las pruebas y comprueba el Bluetooth.
+2. `1_buscar_drones.bat`: muestra las direcciones de los Mambo encendidos.
+3. `2_prueba_sin_volar.bat`: conecta, lee batería y desconecta.
+4. `3_volar.bat`: vuelo de prueba (pide confirmación antes de despegar).
+
+## Uso rápido desde terminal
 
 1. Enciende los Mambo (sin cámara FPV y sin conectarlos al móvil) y busca sus direcciones:
    ```
