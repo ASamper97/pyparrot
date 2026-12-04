@@ -248,6 +248,7 @@ class Controlador:
         self.archivo_etiquetas = archivo_etiquetas
         self.etiquetas = self._cargar_etiquetas()
         self.ultimo_contacto = time.monotonic()
+        self.arranque = "%x" % int(time.time() * 1000)   # cambia en cada arranque del panel
         self.paginas = {}              # id de cada pestaña del panel -> última vez que preguntó
         self._temporizadores = []
         self.registro = Registro("registros_simulados" if simulado else "registros")
@@ -311,6 +312,7 @@ class Controlador:
                 if ahora - t > 30:
                     self.paginas.pop(k, None)
         return {
+            "arranque": self.arranque,
             "pestanas": self.paginas_activas(),
             "simulado": self.simulado,
             "buscando": self.buscando,

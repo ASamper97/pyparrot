@@ -274,6 +274,8 @@ async function poll() {
     const data = await r.json();
     addLog(data.log || []);
     delete data.log;
+    // si el panel se ha reiniciado (posible versión nueva), recarga la página para usarla
+    if (state.arranque && data.arranque && data.arranque !== state.arranque) { location.reload(); return; }
     state = data;
     setOnline(true);
     render();
