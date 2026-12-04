@@ -71,12 +71,12 @@ def dibujar(frame, etiquetas, nombres=None):
     cv2.drawMarker(frame, (ancho // 2, alto // 2), (160, 160, 160), cv2.MARKER_CROSS, 24, 1)
     for e in etiquetas:
         p = e["esquinas"].astype(int)
-        cv2.polylines(frame, [p.reshape(-1, 1, 2)], True, (255, 182, 63), 2)
+        cv2.polylines(frame, [p.reshape(-1, 1, 2)], True, (255, 196, 156), 2)       # hielo
         c = (int(e["px"]), int(e["py"]))
         r = math.radians(e["rumbo"])
         largo = max(30, int(e["lado_px"] * 1.4))
         punta = (int(c[0] + largo * math.sin(r)), int(c[1] - largo * math.cos(r)))
-        cv2.arrowedLine(frame, c, punta, (80, 185, 63), 3, tipLength=0.3)
+        cv2.arrowedLine(frame, c, punta, (71, 176, 255), 3, tipLength=0.3)           # sodio
         texto = nombres.get(e["id"], "Etiqueta %d" % e["id"])
         cv2.putText(frame, texto, (c[0] + 12, c[1] + int(e["lado_px"])), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
                     (0, 0, 0), 4, cv2.LINE_AA)

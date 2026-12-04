@@ -6,131 +6,166 @@
 <link rel="icon" href="data:,">
 <title>Panel del enjambre · Parrot Mambo</title>
 <style>
+  /* Dos tintas: hielo = en tierra / información, sodio = en el aire / acción. Rojo solo para alarma. */
   :root {
-    --bg: #0e1116; --panel: #161b22; --panel2: #1c232c; --line: #2a333e;
-    --text: #e6edf3; --muted: #8b98a5; --accent: #3fb6ff;
-    --ok: #3fb950; --warn: #e3b341; --bad: #f85149; --fly: #a371f7;
-    --radius: 12px;
+    --noche: #0a0e18; --placa: #111827; --placa2: #172033; --linea: #222d44;
+    --tinta: #d9e1ee; --bruma: #7a87a2;
+    --hielo: #9cc4ff; --hielo-o: #9cc4ff26;
+    --sodio: #ffb047; --sodio-o: #ffb04726;
+    --alarma: #ff5a4f; --alarma-o: #ff5a4f22;
+    /* alias usados por el código */
+    --bg: var(--noche); --panel: var(--placa); --panel2: var(--placa2); --line: var(--linea);
+    --text: var(--tinta); --muted: var(--bruma); --accent: var(--hielo);
+    --ok: var(--hielo); --warn: var(--sodio); --bad: var(--alarma); --fly: var(--sodio);
+    --radius: 4px;
+    --letra: "Bahnschrift", "DIN Alternate", "D-DIN", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body { background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; }
-  button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel2);
-           border-radius: 8px; padding: 8px 14px; transition: background .15s, border-color .15s, opacity .15s; }
-  button:hover:not(:disabled) { border-color: var(--accent); }
-  button:disabled { opacity: .4; cursor: not-allowed; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #04121c; font-weight: 600; }
-  button.go { background: var(--ok); border-color: var(--ok); color: #041b09; font-weight: 600; }
-  button.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 700; }
-  input[type=number], input[type=text] { font: inherit; color: var(--text); background: var(--bg);
-           border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  html, body { margin: 0; min-height: 100%; }
+  body { color: var(--tinta); font: 14px/1.5 var(--letra); font-variant-numeric: tabular-nums;
+         background: radial-gradient(1200px 700px at 30% -10%, #16213a 0%, transparent 60%),
+                     radial-gradient(900px 600px at 100% 110%, #1d1709 0%, transparent 55%), var(--noche);
+         background-attachment: fixed; }
+  ::selection { background: var(--hielo-o); }
+  button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--linea); background: var(--placa2);
+           border-radius: var(--radius); padding: 8px 14px; transition: border-color .15s, background .15s, opacity .15s; }
+  button:hover:not(:disabled) { border-color: var(--hielo); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--hielo); outline-offset: 2px; }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  button.primary { background: transparent; border-color: var(--hielo); color: var(--hielo); }
+  button.primary:hover:not(:disabled) { background: var(--hielo-o); }
+  button.go { background: var(--sodio); border-color: var(--sodio); color: #1d1204; font-weight: 600; }
+  button.go:hover:not(:disabled) { border-color: #fff3; }
+  button.danger { background: var(--alarma); border-color: var(--alarma); color: #fff; font-weight: 700; }
+  input[type=number], input[type=text], select { font: inherit; color: var(--tinta); background: var(--noche);
+           border: 1px solid var(--linea); border-radius: var(--radius); padding: 6px 8px; }
   input[type=number] { width: 64px; }
 
-  header { display: flex; align-items: center; gap: 16px; padding: 14px 22px; border-bottom: 1px solid var(--line);
-           background: var(--panel); position: sticky; top: 0; z-index: 5; }
-  header h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: .2px; }
-  .badge { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px; letter-spacing: .5px; }
-  .badge.sim { background: #3a2f0b; color: var(--warn); border: 1px solid #6b5514; }
-  .badge.real { background: #0b2a3a; color: var(--accent); border: 1px solid #14506b; }
-  .server { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; }
-  .dot.off { background: var(--bad); }
+  header { display: flex; align-items: center; gap: 18px; padding: 14px 24px; border-bottom: 1px solid var(--linea);
+           background: #0a0e18e6; backdrop-filter: blur(6px); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 21px; margin: 0; font-weight: 300; font-stretch: 87.5%; letter-spacing: .3px; }
+  header h1 b { font-weight: 600; }
+  .badge { font-size: 12px; padding: 2px 9px; border-radius: 2px; border: 1px solid currentColor; }
+  .badge.sim { color: var(--sodio); }
+  .badge.real { color: var(--hielo); }
+  /* lectura doble: cuántos en tierra y cuántos en el aire */
+  .duo { display: flex; border: 1px solid var(--linea); border-radius: var(--radius); overflow: hidden; }
+  .duo span { padding: 4px 12px; font-size: 13px; color: var(--bruma); display: flex; align-items: baseline; gap: 6px; }
+  .duo b { font-size: 18px; font-weight: 600; }
+  .duo .t b { color: var(--hielo); }
+  .duo .a { border-left: 1px solid var(--linea); }
+  .duo .a b { color: var(--sodio); }
+  .duo .a.on { background: var(--sodio-o); }
+  .server { font-size: 12px; color: var(--bruma); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--hielo); display: inline-block; }
+  .dot.off { background: var(--alarma); }
   .spacer { flex: 1; }
-  #landAll { font-size: 16px; padding: 12px 22px; letter-spacing: .4px; box-shadow: 0 0 0 3px #f8514933; }
-  .hint { font-size: 11px; color: var(--muted); text-align: center; margin-top: 3px; }
-  #cut { position: relative; overflow: hidden; background: transparent; border-color: #6e2a27; color: #ff9b95; font-size: 12px; padding: 8px 12px; }
-  #cut .fill { position: absolute; inset: 0; width: 0; background: #f8514955; transition: none; }
+  #landAll { font-size: 16px; padding: 12px 24px; letter-spacing: .2px; box-shadow: 0 0 0 4px var(--alarma-o), 0 0 28px #ff5a4f40; }
+  .hint { font-size: 11px; color: var(--bruma); text-align: center; margin-top: 4px; }
+  #cut { position: relative; overflow: hidden; background: transparent; border-color: #5c2522; color: #ff9a92; font-size: 12px; padding: 8px 12px; }
+  #cut .fill { position: absolute; inset: 0; width: 0; background: #ff5a4f55; transition: none; }
   #cut span { position: relative; }
+  .tabswarn { background: var(--sodio-o); color: var(--sodio); border-bottom: 1px solid #ffb04755; padding: 10px 24px; font-weight: 600; }
 
-  main { display: grid; grid-template-columns: 1fr 340px; gap: 18px; padding: 18px 22px; align-items: start; }
+  main { display: grid; grid-template-columns: 1fr 340px; gap: 20px; padding: 20px 24px; align-items: start; }
   @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
 
-  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
-  .toolbar .sel { color: var(--muted); margin-right: 6px; }
-  .sep { width: 1px; height: 26px; background: var(--line); margin: 0 4px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+  .toolbar .sel { color: var(--bruma); margin-right: 6px; }
+  .sep { width: 1px; height: 26px; background: var(--linea); margin: 0 6px; }
 
-  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px;
-          cursor: pointer; user-select: none; position: relative; transition: border-color .15s, box-shadow .15s; }
-  .card.selected { border-color: var(--accent); box-shadow: 0 0 0 2px #3fb6ff44; }
-  .card .top { display: flex; align-items: center; gap: 8px; }
-  .card .check { width: 18px; height: 18px; border-radius: 5px; border: 2px solid var(--line); flex: none; display: grid; place-items: center; }
-  .card.selected .check { background: var(--accent); border-color: var(--accent); }
-  .card.selected .check::after { content: ""; width: 5px; height: 9px; border: solid #04121c; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
-  .card .name { font-weight: 650; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .card .rename { background: none; border: none; padding: 2px 4px; color: var(--muted); font-size: 13px; }
-  .card .addr { color: var(--muted); font-size: 11.5px; font-family: Consolas, monospace; margin: 2px 0 10px 26px; }
-  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--panel2); }
-  .status.ok { color: var(--ok); } .status.warn { color: var(--warn); } .status.bad { color: var(--bad); }
-  .status.fly { color: var(--fly); } .status.off { color: var(--muted); }
+  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+  .card { background: var(--placa); border: 1px solid var(--linea); border-left: 3px solid var(--bruma); border-radius: var(--radius);
+          padding: 14px 14px 14px 13px; cursor: pointer; user-select: none; position: relative; transition: border-color .15s, box-shadow .15s; }
+  .card.st-ok { border-left-color: var(--hielo); }
+  .card.st-fly { border-left-color: var(--sodio); box-shadow: inset 60px 0 60px -60px var(--sodio-o); }
+  .card.st-warn { border-left-color: var(--sodio); }
+  .card.st-bad { border-left-color: var(--alarma); }
+  .card.selected { border-color: var(--hielo); box-shadow: 0 0 0 1px var(--hielo), 0 0 24px #9cc4ff1f; }
+  .card.selected.st-fly { border-left-color: var(--sodio); }
+  .card .top { display: flex; align-items: center; gap: 9px; }
+  .card .check { width: 16px; height: 16px; border-radius: 2px; border: 1.5px solid var(--bruma); flex: none; display: grid; place-items: center; }
+  .card.selected .check { background: var(--hielo); border-color: var(--hielo); }
+  .card.selected .check::after { content: ""; width: 4px; height: 8px; border: solid var(--noche); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+  .card .name { font-weight: 600; font-size: 17px; font-stretch: 87.5%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  .card .rename { background: none; border: none; padding: 2px 4px; color: var(--bruma); font-size: 13px; }
+  .card .addr { color: var(--bruma); font-size: 11.5px; letter-spacing: .4px; margin: 1px 0 12px 25px; }
+  .status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; padding: 0; background: none; }
+  .status .dot { background: currentColor; }
+  .status.ok { color: var(--hielo); } .status.warn { color: var(--sodio); } .status.bad { color: var(--alarma); }
+  .status.fly { color: var(--sodio); } .status.off { color: var(--bruma); }
   .status.pulse .dot { animation: pulse 1s infinite; }
-  @keyframes pulse { 50% { opacity: .25; } }
+  @keyframes pulse { 50% { opacity: .2; } }
+  @media (prefers-reduced-motion: reduce) { .status.pulse .dot { animation: none; } }
   .row { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 10px; }
-  .battery { flex: 1; height: 10px; background: var(--panel2); border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
-  .battery > div { height: 100%; border-radius: 4px; }
-  .pct { width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+  .battery { flex: 1; height: 4px; background: var(--placa2); border-radius: 0; overflow: hidden; }
+  .battery > div { height: 100%; }
+  .pct { width: 44px; text-align: right; font-weight: 600; font-size: 15px; }
   .signal { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
-  .signal i { width: 4px; background: var(--line); border-radius: 1px; }
-  .signal i.on { background: var(--accent); }
-  .err { color: var(--bad); font-size: 12px; margin-top: 8px; }
+  .signal i { width: 3px; background: var(--linea); }
+  .signal i.on { background: var(--hielo); }
+  .err { color: var(--alarma); font-size: 12px; margin-top: 8px; }
   .card .actions { margin-top: 12px; display: flex; gap: 8px; }
-  .comp { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-  .comp .ln { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
-  .comp button { padding: 2px 9px; font-size: 13px; border-radius: 6px; }
-  .comp b { display: inline-block; min-width: 34px; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
-  .comp b.on { color: var(--accent); }
-  .card .actions button { flex: 1; padding: 6px 8px; font-size: 13px; }
+  .card .actions button { flex: 1; padding: 6px 8px; font-size: 13px; background: transparent; }
 
-  .tag { margin-top: 8px; font-size: 12px; color: var(--muted); }
-  .tag b { color: var(--text); font-variant-numeric: tabular-nums; }
-  .tag.off b { color: var(--warn); }
-  .camsec { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
-  .camsec h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 10px; }
-  .camsec select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; }
-  .camgrid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; margin-top: 12px; align-items: start; }
+  .tag { margin-top: 8px; font-size: 12.5px; color: var(--bruma); }
+  .tag b { color: var(--tinta); font-weight: 500; }
+  .tag.off b { color: var(--sodio); }
+  .camsec { margin-top: 24px; border-top: 1px solid var(--linea); padding-top: 18px; }
+  .camsec h2 { font-size: 19px; font-weight: 300; font-stretch: 87.5%; margin: 0 0 12px; }
+  .camgrid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; margin-top: 14px; align-items: start; }
   @media (max-width: 1300px) { .camgrid { grid-template-columns: 1fr; } }
-  .video { background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 0; }
+  /* el visor: esquinas de encuadre, como una cámara */
+  .video { position: relative; background: #05070c; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--bruma);
+           font-size: 13px; text-align: center; border: 1px solid var(--linea); }
+  .video::before, .video::after { content: ""; position: absolute; width: 22px; height: 22px; border: 2px solid var(--hielo); pointer-events: none; z-index: 1; }
+  .video::before { top: 8px; left: 8px; border-right: 0; border-bottom: 0; }
+  .video::after { bottom: 8px; right: 8px; border-left: 0; border-top: 0; }
   .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  #mapa { width: 100%; aspect-ratio: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
-  .camnote { font-size: 12px; color: var(--muted); margin-top: 8px; }
-  .empty { grid-column: 1 / -1; text-align: center; padding: 50px 20px; color: var(--muted); background: var(--panel);
-           border: 1px dashed var(--line); border-radius: var(--radius); }
-  .empty b { color: var(--text); display: block; font-size: 16px; margin-bottom: 6px; }
+  #mapa { width: 100%; aspect-ratio: 1; display: block; }
+  .camnote { font-size: 12px; color: var(--bruma); margin-top: 8px; line-height: 1.45; }
+  .empty { grid-column: 1 / -1; text-align: center; padding: 56px 20px; color: var(--bruma);
+           border: 1px dashed var(--linea); border-radius: var(--radius); }
+  .empty b { color: var(--tinta); display: block; font-size: 20px; font-weight: 300; font-stretch: 87.5%; margin-bottom: 6px; }
 
-  aside { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; max-height: calc(100vh - 110px); position: sticky; top: 84px; }
-  aside h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-  #log { overflow-y: auto; padding: 8px 14px; font-size: 12.5px; flex: 1; min-height: 200px; }
-  #log div { padding: 4px 0; border-bottom: 1px solid #ffffff08; overflow-wrap: anywhere; }
-  #log .t { color: var(--muted); font-family: Consolas, monospace; margin-right: 6px; }
-  #log .ok { color: var(--ok); } #log .aviso { color: var(--warn); } #log .error { color: var(--bad); }
+  aside { background: #0d1320cc; border: 1px solid var(--linea); border-radius: var(--radius); display: flex; flex-direction: column;
+          max-height: calc(100vh - 116px); position: sticky; top: 90px; }
+  aside h2 { font-size: 17px; font-weight: 300; font-stretch: 87.5%; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--linea); }
+  #log { overflow-y: auto; padding: 6px 16px 10px; font-size: 12.5px; flex: 1; min-height: 200px; }
+  #log div { padding: 5px 0; border-bottom: 1px solid #ffffff07; overflow-wrap: anywhere; }
+  #log .t { color: var(--bruma); margin-right: 8px; }
+  #log .ok { color: var(--hielo); } #log .aviso { color: var(--sodio); } #log .error { color: var(--alarma); }
 
-  .modal-bg { position: fixed; inset: 0; background: #000a; display: none; place-items: center; z-index: 20; }
+  .modal-bg { position: fixed; inset: 0; background: #03050acc; backdrop-filter: blur(3px); display: none; place-items: center; z-index: 20; }
   .modal-bg.open { display: grid; }
-  .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; width: min(520px, 92vw); padding: 22px; }
-  .modal h3 { margin: 0 0 4px; font-size: 18px; }
-  .modal .sub { color: var(--muted); margin-bottom: 14px; }
+  .modal { background: var(--placa); border: 1px solid var(--linea); border-top: 3px solid var(--sodio); border-radius: var(--radius); width: min(540px, 92vw); padding: 22px 24px; }
+  .modal h3 { margin: 0 0 4px; font-size: 24px; font-weight: 300; font-stretch: 87.5%; }
+  .modal .sub { color: var(--bruma); margin-bottom: 14px; }
   .modal label { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; cursor: pointer; }
-  .modal input[type=checkbox], .modal input[type=radio] { width: 17px; height: 17px; margin-top: 1px; accent-color: var(--accent); }
-  .modal .box { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 10px 0; }
-  .modal .problems { color: var(--bad); background: #f851491a; border: 1px solid #f8514955; border-radius: 10px; padding: 10px 12px; margin: 10px 0; }
+  .modal input[type=checkbox], .modal input[type=radio] { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--sodio); }
+  .modal .box { border: 1px solid var(--linea); border-radius: var(--radius); padding: 8px 12px; margin: 10px 0; }
+  .modal .problems { color: var(--alarma); background: var(--alarma-o); border: 1px solid #ff5a4f55; border-radius: var(--radius); padding: 10px 12px; margin: 10px 0; }
   .modal .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-  .list { font-size: 13px; color: var(--muted); }
+  .list { font-size: 13px; color: var(--bruma); }
 </style>
 </head>
 <body>
 <header>
-  <h1>Panel del enjambre</h1>
-  <span id="mode" class="badge real">REAL</span>
+  <h1><b>Enjambre</b> panel de vuelo</h1>
+  <span id="mode" class="badge real">Real</span>
+  <div class="duo" title="Drones conectados en tierra y en el aire">
+    <span class="t"><b id="nTierra">0</b>en tierra</span><span class="a" id="duoAire"><b id="nAire">0</b>en el aire</span>
+  </div>
   <span class="server"><span id="srvDot" class="dot"></span><span id="srvTxt">Conectado al servidor</span></span>
   <div class="spacer"></div>
   <button id="cut" title="Mantén pulsado 1 segundo: corta los motores y los drones caen"><div class="fill"></div><span>Cortar motores (mantener)</span></button>
   <div>
-    <button id="landAll" class="danger">ATERRIZAR TODOS</button>
+    <button id="landAll" class="danger">Aterrizar todos</button>
     <div class="hint">o pulsa la barra espaciadora</div>
   </div>
 </header>
 
-<div id="tabsWarn" style="display:none;background:#3a2f0b;color:#e3b341;border-bottom:1px solid #6b5514;padding:10px 22px;font-weight:600"></div>
+<div id="tabsWarn" class="tabswarn" style="display:none"></div>
 <main>
   <section>
     <div class="toolbar">
@@ -150,7 +185,7 @@
     </div>
     <div id="grid"></div>
     <div class="camsec">
-      <h2>Cámara cenital (fase 3)</h2>
+      <h2>Cámara cenital</h2>
       <div class="toolbar" style="margin-bottom:0">
         <button id="camBuscar">Buscar cámaras</button>
         <select id="camSel"><option value="">Elige una cámara…</option></select>
@@ -162,7 +197,7 @@
         <div class="video" id="video"><span>Cámara apagada.<br>Pulsa «Buscar cámaras», elige el iPhone (Camo) y «Iniciar cámara».</span></div>
         <div>
           <canvas id="mapa" width="760" height="760"></canvas>
-          <div class="camnote">Mapa visto desde arriba, en cm desde el centro de la imagen. Cuadrícula de 50 cm. La flecha es hacia dónde mira cada dron. El dron «Dron N» es la etiqueta N.</div>
+          <div class="camnote">Vista desde arriba, con el centro de la imagen en el centro. Un anillo cada 50 cm. Cada flecha apunta hacia donde mira el dron: azul en tierra, ámbar en el aire. «Dron N» lleva la etiqueta N.</div>
         </div>
       </div>
     </div>
@@ -247,7 +282,7 @@ function signal(rssi) {
 function battery(d) {
   if (d.bateria == null) return '<div class="battery"></div><span class="pct" style="color:var(--muted)">—</span>';
   const b = d.bateria, low = b < state.bateria_minima;
-  const color = low ? "var(--bad)" : b < 50 ? "var(--warn)" : "var(--ok)";
+  const color = low ? "var(--alarma)" : b < 50 ? "var(--sodio)" : "var(--hielo)";
   return '<div class="battery" title="' + (low ? "Batería por debajo del mínimo para despegar" : "") + '"><div style="width:' + b + '%;background:' + color + '"></div></div>' +
          '<span class="pct" style="color:' + color + '">' + b + "%</span>";
 }
@@ -285,7 +320,7 @@ function render() {
     g.innerHTML = state.drones.map(d => {
       const [txt, cls] = statusOf(d);
       const connected = d.estado === "conectado" || d.estado === "conectando";
-      return '<div class="card' + (sel.has(d.address) ? " selected" : "") + '" data-a="' + esc(d.address) + '">' +
+      return '<div class="card st-' + cls.split(" ")[0] + (sel.has(d.address) ? " selected" : "") + '" data-a="' + esc(d.address) + '">' +
         '<div class="top"><span class="check"></span><span class="name">' + esc(droneName(d)) + "</span>" +
         '<button class="rename" data-act="rename" title="Cambiar nombre">✎</button>' + signal(d.rssi) + "</div>" +
         '<div class="addr">' + esc(d.address) + (d.label ? " · " + esc(d.name) : "") + "</div>" +
@@ -317,7 +352,11 @@ function render() {
   $("#tabsWarn").textContent = "⚠ Hay " + tabs + " pestañas del panel abiertas. Cierra las que sobren y deja solo una: " +
     "mientras quede alguna abierta, el panel no hace aterrizar los drones al cerrar las demás.";
   renderCam();
-  $("#mode").textContent = state.simulado ? "SIMULADO" : "REAL";
+  $("#mode").textContent = state.simulado ? "Simulado" : "Real";
+  const enAire = state.drones.filter(d => ["takingoff", "hovering", "flying", "landing"].includes(d.vuelo)).length;
+  const enTierra = state.drones.filter(d => d.vuelo === "landed").length;
+  $("#nTierra").textContent = enTierra; $("#nAire").textContent = enAire;
+  $("#duoAire").classList.toggle("on", enAire > 0);
   $("#mode").className = "badge " + (state.simulado ? "sim" : "real");
 }
 
@@ -344,45 +383,53 @@ function renderCam() {
 }
 
 function dibujarMapa(cam) {
+  // vista desde arriba, como un radar: anillos cada 50 cm, hielo = en tierra, sodio = en el aire
   const cv = $("#mapa"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  const cx = W / 2, cy = H / 2, R = W / 2 - 6;
   g.clearRect(0, 0, W, H);
-  // escala: que quepa la zona que ve la cámara, o 3 m por defecto
-  const zona = cam.zona_cm ? Math.max(cam.zona_cm[0], cam.zona_cm[1]) : 300;
-  const k = (W - 40) / zona;                       // px de mapa por cm
-  const cx = W / 2, cy = H / 2;
-  g.strokeStyle = "#ffffff10"; g.lineWidth = 1;
-  for (let c = -Math.ceil(zona / 100) * 50; c <= zona; c += 50) {
-    g.beginPath(); g.moveTo(cx + c * k, 0); g.lineTo(cx + c * k, H); g.stroke();
-    g.beginPath(); g.moveTo(0, cy - c * k); g.lineTo(W, cy - c * k); g.stroke();
-  }
+  const fondo = g.createRadialGradient(cx, cy, 0, cx, cy, R);
+  fondo.addColorStop(0, "#111b2e"); fondo.addColorStop(1, "#070a12");
+  g.fillStyle = fondo; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+  const zona = cam.zona_cm ? Math.hypot(cam.zona_cm[0], cam.zona_cm[1]) / 2 : 150;   // radio en cm que cabe
+  const k = R / Math.max(zona, 50);                                                    // px de mapa por cm
+  g.save(); g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.clip();
+  g.lineWidth = 1.5; g.strokeStyle = "#9cc4ff1c";
+  for (let r = 50; r * k < R; r += 50) { g.beginPath(); g.arc(cx, cy, r * k, 0, Math.PI * 2); g.stroke(); }
+  g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R); g.stroke();
+  g.fillStyle = "#7a87a2"; g.font = "20px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "left";
+  // distancia de cada anillo, abajo a la izquierda, donde suele haber menos drones
+  for (let r = 50; r * k < R - 20; r += 50) g.fillText(r >= 100 ? (r / 100) + " m" : r + " cm", cx - r * k * 0.707 + 6, cy + r * k * 0.707 - 6);
   if (cam.zona_cm) {
-    g.strokeStyle = "#3fb6ff66"; g.setLineDash([8, 6]);
+    g.strokeStyle = "#9cc4ff66"; g.setLineDash([10, 8]);
     g.strokeRect(cx - cam.zona_cm[0] / 2 * k, cy - cam.zona_cm[1] / 2 * k, cam.zona_cm[0] * k, cam.zona_cm[1] * k);
     g.setLineDash([]);
   }
-  g.strokeStyle = "#ffffff30";
-  g.beginPath(); g.moveTo(cx - 10, cy); g.lineTo(cx + 10, cy); g.moveTo(cx, cy - 10); g.lineTo(cx, cy + 10); g.stroke();
   const porEtiqueta = {};
   for (const d of state.drones || []) if (d.etiqueta != null) porEtiqueta[d.etiqueta] = d;
-  g.font = "600 22px Segoe UI, system-ui, sans-serif"; g.textAlign = "center";
+  g.font = "600 22px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
   for (const e of cam.etiquetas || []) {
     const d = porEtiqueta[e.id];
     const viejo = e.edad > 0.5;
     const volando = d && ["takingoff", "hovering", "flying", "landing"].includes(d.vuelo);
+    const color = volando ? "#ffb047" : (d ? "#9cc4ff" : "#7a87a2");
     const x = cx + e.x * k, y = cy - e.y * k, r = e.rumbo * Math.PI / 180;
     g.save(); g.translate(x, y); g.rotate(r);
     g.globalAlpha = viejo ? 0.3 : 1;
-    g.fillStyle = volando ? "#a371f7" : (d ? "#3fb950" : "#8b98a5");
-    g.beginPath(); g.moveTo(0, -22); g.lineTo(15, 16); g.lineTo(0, 8); g.lineTo(-15, 16); g.closePath(); g.fill();
+    g.shadowColor = color; g.shadowBlur = volando ? 24 : 10;
+    g.fillStyle = color;
+    g.beginPath(); g.moveTo(0, -24); g.lineTo(16, 16); g.lineTo(0, 7); g.lineTo(-16, 16); g.closePath();
+    if (d) g.fill(); else { g.strokeStyle = color; g.lineWidth = 2; g.stroke(); }
     g.restore();
     g.globalAlpha = viejo ? 0.4 : 1;
-    g.fillStyle = "#e6edf3";
-    g.fillText(d ? (d.label || d.name) : "Etiqueta " + e.id, x, y + 44);
+    g.fillStyle = "#d9e1ee";
+    g.fillText(d ? (d.label || d.name) : "Etiqueta " + e.id, x, y + 46);
     g.globalAlpha = 1;
   }
+  g.restore();
+  g.strokeStyle = "#222d44"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
   if (!cam.activa) {
-    g.fillStyle = "#8b98a5"; g.font = "22px Segoe UI, system-ui, sans-serif";
-    g.fillText("Cámara apagada", cx, cy - 30);
+    g.fillStyle = "#7a87a2"; g.font = "24px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
+    g.fillText("Cámara apagada", cx, cy - 34);
   }
 }
 
