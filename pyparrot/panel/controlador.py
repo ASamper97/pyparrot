@@ -27,6 +27,9 @@ FLYING = ("takingoff", "hovering", "flying")
 ESTADOS_ES = {"landed": "en tierra", "takingoff": "despegando", "hovering": "en el aire", "flying": "volando",
               "landing": "aterrizando", "emergency": "en emergencia", "rolling": "rodando", "init": "iniciando"}
 MINIDRONE_NAMES = ("Mambo", "Swing")
+# prefijos de dirección Bluetooth de Parrot y nombres de otros minidrones Parrot, para el diagnóstico
+PARROT_PREFIJOS = ("E0:14", "D0:3A", "A0:14:3D", "90:03:B7", "90:3A:E6", "00:12:1C", "00:26:7E")
+OTROS_PARROT = ("RS_", "Travis", "Mars", "Maclan", "Blaze", "Orak", "NewZ", "Swat")
 
 
 class Dron:
@@ -337,9 +340,14 @@ class Controlador:
             encontrados = blec._BleakLoop.run(
                 blec.BleakScanner.discover(timeout=segundos, return_adv=True), timeout=segundos + 15)
             n = 0
+            otros_parrot = []
+            todos = []
             for device, adv in encontrados.values():
                 nombre = adv.local_name or getattr(device, "name", None) or ""
+                todos.append((adv.rssi, device.address, nombre))
                 if not any(m in nombre for m in MINIDRONE_NAMES):
+                    if device.address.upper().startswith(PARROT_PREFIJOS) or nombre.startswith(OTROS_PARROT):
+                        otros_parrot.append("%s (%s)" % (nombre or "sin nombre", device.address))
                     continue
                 n += 1
                 d = self.drones.get(device.address)
@@ -348,14 +356,46 @@ class Controlador:
                     self.drones[device.address] = d
                 d.name = nombre
                 d.rssi = adv.rssi
-            self.evento(None, "busqueda", "%d drones" % n)
-            self.log("ok" if n else "aviso",
-                     "Encontrados %d drones" % n if n else
-                     "No se ha encontrado ningún Mambo. ¿Están encendidos y sin conectar al móvil?")
+            # diagnóstico: todo lo que se ha visto queda en el CSV de la sesión
+            for rssi, addr, nombre in sorted(todos, reverse=True):
+                self.registro.evento(nombre, addr, "visto_ble", "%s dBm" % rssi)
+            conectados = [self.nombre(d.address) for d in list(self.drones.values()) if d.estado == "conectado"]
+            self.evento(None, "busqueda", "%d drones nuevos, %d dispositivos BLE en total, ya conectados: %s"
+                        % (n, len(todos), ", ".join(conectados) or "ninguno"))
+            if otros_parrot:
+                self.log("aviso", "Hay dispositivos Parrot que no se llaman Mambo: %s" % "; ".join(otros_parrot))
+            self._registrar_emparejados()
+            if n:
+                self.log("ok", "Encontrados %d drones (%d dispositivos Bluetooth en total)" % (n, len(todos)))
+            else:
+                self.log("aviso", "No se ha encontrado ningún Mambo nuevo (%d dispositivos Bluetooth en total). "
+                         "Los que ya están conectados no aparecen en la búsqueda." % len(todos))
         except Exception as e:
             self.log("error", "Error al buscar: %s. ¿Está el Bluetooth activado?" % e)
         finally:
             self.buscando = False
+
+    def _registrar_emparejados(self):
+        """En Windows, anota los dispositivos Bluetooth LE emparejados: un Mambo emparejado puede no anunciarse."""
+        import sys
+        if sys.platform != "win32" or self.simulado:
+            return
+        try:
+            from winrt.windows.devices.bluetooth import BluetoothLEDevice
+            from winrt.windows.devices.enumeration import DeviceInformation
+
+            async def listar():
+                sel = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
+                return [d.name for d in await DeviceInformation.find_all_async(sel)]
+
+            nombres = blec._BleakLoop.run(listar(), timeout=10)
+            self.registro.evento("", "", "emparejados_windows", ", ".join(nombres) or "ninguno")
+            parrot = [x for x in nombres if any(m in (x or "") for m in MINIDRONE_NAMES)]
+            if parrot:
+                self.log("aviso", "Windows tiene emparejado: %s. Quítalo en Configuración → Bluetooth y dispositivos"
+                         % ", ".join(parrot))
+        except Exception as e:
+            self.registro.evento("", "", "emparejados_windows", "no se pudo listar: %s" % e)
 
     # ---------------- conexión ----------------
     def conectar(self, addresses):
