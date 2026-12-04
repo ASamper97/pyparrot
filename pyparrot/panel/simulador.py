@@ -70,7 +70,8 @@ def crear_drones(n=5):
     DRONES.clear()
     for i in range(1, n + 1):
         addr = "E0:14:00:00:00:%02X" % i
-        DRONES[addr] = SimDrone(addr, "Mambo_SIM%02d" % i, random.randint(55, 100))
+        nombre = "makey" if i == n and n > 1 else "Mambo_SIM%02d" % i   # uno renombrado, como en la vida real
+        DRONES[addr] = SimDrone(addr, nombre, random.randint(55, 100))
 
 
 class _Device:

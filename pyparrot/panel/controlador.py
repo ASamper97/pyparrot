@@ -345,10 +345,12 @@ class Controlador:
             for device, adv in encontrados.values():
                 nombre = adv.local_name or getattr(device, "name", None) or ""
                 todos.append((adv.rssi, device.address, nombre))
+                es_parrot = device.address.upper().startswith(PARROT_PREFIJOS)
                 if not any(m in nombre for m in MINIDRONE_NAMES):
-                    if device.address.upper().startswith(PARROT_PREFIJOS) or nombre.startswith(OTROS_PARROT):
-                        otros_parrot.append("%s (%s)" % (nombre or "sin nombre", device.address))
-                    continue
+                    if not es_parrot:
+                        continue
+                    # un Mambo al que le cambiaron el nombre (p. ej. desde la app del móvil)
+                    otros_parrot.append("%s (%s)" % (nombre or "sin nombre", device.address))
                 n += 1
                 d = self.drones.get(device.address)
                 if d is None:
@@ -363,7 +365,7 @@ class Controlador:
             self.evento(None, "busqueda", "%d drones nuevos, %d dispositivos BLE en total, ya conectados: %s"
                         % (n, len(todos), ", ".join(conectados) or "ninguno"))
             if otros_parrot:
-                self.log("aviso", "Hay dispositivos Parrot que no se llaman Mambo: %s" % "; ".join(otros_parrot))
+                self.log("info", "Dron Parrot con nombre cambiado, añadido igualmente: %s" % "; ".join(otros_parrot))
             self._registrar_emparejados()
             if n:
                 self.log("ok", "Encontrados %d drones (%d dispositivos Bluetooth en total)" % (n, len(todos)))
@@ -386,7 +388,8 @@ class Controlador:
 
             async def listar():
                 sel = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
-                return [d.name for d in await DeviceInformation.find_all_async(sel)]
+                buscar = getattr(DeviceInformation, "find_all_async_aqs_filter", None) or DeviceInformation.find_all_async
+                return [d.name for d in await buscar(sel)]
 
             nombres = blec._BleakLoop.run(listar(), timeout=10)
             self.registro.evento("", "", "emparejados_windows", ", ".join(nombres) or "ninguno")
