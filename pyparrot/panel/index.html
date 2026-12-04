@@ -113,6 +113,7 @@
   </div>
 </header>
 
+<div id="tabsWarn" style="display:none;background:#3a2f0b;color:#e3b341;border-bottom:1px solid #6b5514;padding:10px 22px;font-weight:600"></div>
 <main>
   <section>
     <div class="toolbar">
@@ -163,6 +164,7 @@
 
 <script>
 const $ = (s) => document.querySelector(s);
+const PAGINA = Math.random().toString(36).slice(2, 10);   // id de esta pestaña
 const sel = new Set();
 let state = { drones: [], buscando: false, bateria_minima: 30, simulado: false };
 let lastLog = 0;
@@ -244,6 +246,10 @@ function render() {
   $("#disconnect").disabled = !sd.some(d => d.estado !== "desconectado");
   $("#scan").disabled = state.buscando;
   $("#scan").textContent = state.buscando ? "Buscando…" : "Buscar drones";
+  const tabs = state.pestanas || 1;
+  $("#tabsWarn").style.display = tabs > 1 ? "block" : "none";
+  $("#tabsWarn").textContent = "⚠ Hay " + tabs + " pestañas del panel abiertas. Cierra las que sobren y deja solo una: " +
+    "mientras quede alguna abierta, el panel no hace aterrizar los drones al cerrar las demás.";
   $("#mode").textContent = state.simulado ? "SIMULADO" : "REAL";
   $("#mode").className = "badge " + (state.simulado ? "sim" : "real");
 }
@@ -262,7 +268,7 @@ function addLog(entries) {
 
 async function poll() {
   try {
-    const r = await fetch("/api/estado?desde=" + lastLog, { cache: "no-store" });
+    const r = await fetch("/api/estado?desde=" + lastLog + "&pagina=" + PAGINA, { cache: "no-store" });
     const data = await r.json();
     addLog(data.log || []);
     delete data.log;

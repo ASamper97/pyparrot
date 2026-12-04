@@ -80,3 +80,10 @@ def test_vigilancia_aterriza_si_la_pagina_no_responde(ctl):
     # no llamamos a estado() durante 8 s: la vigilancia debe aterrizar
     time.sleep(8)
     assert all(d.vuelo() == "landed" for d in ctl.drones.values())
+
+
+def test_cuenta_pestanas_abiertas(ctl):
+    assert ctl.estado("a")["pestanas"] == 1
+    assert ctl.estado("b")["pestanas"] == 2
+    time.sleep(3.5)
+    assert ctl.estado("b")["pestanas"] == 1     # la pestaña "a" se cerró

@@ -242,6 +242,7 @@ class Controlador:
         self.archivo_etiquetas = archivo_etiquetas
         self.etiquetas = self._cargar_etiquetas()
         self.ultimo_contacto = time.monotonic()
+        self.paginas = {}              # id de cada pestaña del panel -> última vez que preguntó
         self._temporizadores = []
         self.registro = Registro("registros_simulados" if simulado else "registros")
         threading.Thread(target=self._vigilancia, name="vigilancia", daemon=True).start()
@@ -291,9 +292,20 @@ class Controlador:
             self.log("aviso", "No se pudieron guardar los nombres: %s" % e)
         return {"ok": True}
 
-    def estado(self):
-        self.ultimo_contacto = time.monotonic()
+    def paginas_activas(self, segundos=3.0):
+        ahora = time.monotonic()
+        return sum(1 for t in list(self.paginas.values()) if ahora - t <= segundos)
+
+    def estado(self, pagina=None):
+        ahora = time.monotonic()
+        self.ultimo_contacto = ahora
+        if pagina:
+            self.paginas[pagina] = ahora
+            for k, t in list(self.paginas.items()):
+                if ahora - t > 30:
+                    self.paginas.pop(k, None)
         return {
+            "pestanas": self.paginas_activas(),
             "simulado": self.simulado,
             "buscando": self.buscando,
             "bateria_minima": self.bateria_minima,
@@ -435,16 +447,20 @@ class Controlador:
         avisado = False
         while True:
             time.sleep(1)
-            sin_contacto = time.monotonic() - self.ultimo_contacto
-            en_vuelo = [d for d in self.drones.values() if d.en_vuelo()]
-            if sin_contacto > 5 and en_vuelo:
-                if not avisado:
-                    self.log("aviso", "La página no responde desde hace %d s: aterrizando todos" % sin_contacto)
-                    self.evento(None, "vigilancia_aterriza", "página sin respuesta %d s" % sin_contacto)
-                    self.aterrizar(None)
-                    avisado = True
-            else:
-                avisado = False
+            try:
+                sin_contacto = time.monotonic() - self.ultimo_contacto
+                en_vuelo = [d for d in list(self.drones.values()) if d.en_vuelo()]
+                if sin_contacto > 5 and en_vuelo:
+                    if not avisado:
+                        self.log("aviso", "La página no responde desde hace %d s: aterrizando todos" % sin_contacto)
+                        self.evento(None, "vigilancia_aterriza", "página sin respuesta %d s" % sin_contacto)
+                        self.aterrizar(None)
+                        avisado = True
+                else:
+                    avisado = False
+            except Exception as e:
+                # la vigilancia no puede morir nunca: si algo falla, se anota y sigue
+                self.log("error", "Error en la vigilancia (sigue activa): %s" % e)
 
     def cerrar(self):
         """Aterriza lo que esté en vuelo y desconecta todo (al cerrar el panel)."""

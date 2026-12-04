@@ -13,7 +13,9 @@ import os
 import signal
 import sys
 import threading
+import time
 import webbrowser
+from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pyparrot.panel.controlador import Controlador
@@ -46,13 +48,12 @@ def crear_handler(ctl):
                 self.end_headers()
                 self.wfile.write(cuerpo)
             elif self.path.startswith("/api/estado"):
-                desde = 0
-                if "?desde=" in self.path:
-                    try:
-                        desde = int(self.path.split("?desde=")[1])
-                    except ValueError:
-                        pass
-                datos = ctl.estado()
+                q = parse_qs(urlparse(self.path).query)
+                try:
+                    desde = int(q.get("desde", ["0"])[0])
+                except ValueError:
+                    desde = 0
+                datos = ctl.estado(q.get("pagina", [None])[0])
                 datos["log"] = ctl.log_desde(desde)
                 self._json(datos)
             else:
@@ -117,8 +118,18 @@ def main():
     print(" Al cerrar, los drones en vuelo aterrizan y se desconectan.")
     print("=" * 60, flush=True)
 
+    def abrir_si_hace_falta():
+        # las pestañas que ya estaban abiertas se reconectan solas en un par de segundos:
+        # si alguna lo hace, no se abre otra (dos pestañas confunden la vigilancia)
+        time.sleep(2.5)
+        if ctl.paginas_activas() > 0:
+            ctl.log("info", "Ya había una pestaña del panel abierta: se usa esa")
+            print(" Ya había una pestaña del panel abierta en el navegador: se usa esa.", flush=True)
+        else:
+            webbrowser.open(url)
+
     if not args.no_abrir:
-        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+        threading.Thread(target=abrir_si_hace_falta, daemon=True).start()
 
     def parar(*_):
         raise KeyboardInterrupt
