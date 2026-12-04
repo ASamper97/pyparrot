@@ -98,7 +98,7 @@ def main():
     ap = argparse.ArgumentParser(description="Panel de control del enjambre de Parrot Mambo")
     ap.add_argument("--simulado", action="store_true", help="usar 5 drones simulados en lugar del Bluetooth")
     ap.add_argument("--puerto", type=int, default=8765)
-    ap.add_argument("--bateria-minima", type=int, default=30)
+    ap.add_argument("--bateria-minima", type=int, default=20)
     ap.add_argument("--no-abrir", action="store_true", help="no abrir el navegador automáticamente")
     args = ap.parse_args()
 

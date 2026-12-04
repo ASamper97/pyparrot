@@ -240,7 +240,7 @@ class Dron:
 
 
 class Controlador:
-    def __init__(self, bateria_minima=30, archivo_etiquetas="drones.json", simulado=False):
+    def __init__(self, bateria_minima=20, archivo_etiquetas="drones.json", simulado=False):
         self.bateria_minima = bateria_minima
         self.simulado = simulado
         self.drones = collections.OrderedDict()

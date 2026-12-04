@@ -45,7 +45,7 @@ pip install -e .          # instala también bleak, untangle y zeroconf
    ```
    python examples/demoMamboSwarm.py --hover 5 DIR1 DIR2
    ```
-   Si algún dron no conecta o tiene menos de 30 % de batería, no despega ninguno.
+   Si algún dron no conecta o tiene menos de 20 % de batería, no despega ninguno.
 
 Los scripts de pyparrot existentes funcionan sin cambios con `Mambo(direccion, use_wifi=False)`.
 
