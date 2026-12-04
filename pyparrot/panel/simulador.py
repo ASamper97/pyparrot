@@ -61,6 +61,7 @@ class SimDrone:
         self.client = None
         self.seq = 0
         self.last_drain = time.monotonic()
+        self.pcmd = []
 
 
 DRONES = {}
@@ -139,6 +140,9 @@ class SimClient:
         if not self.is_connected:
             raise blec.BleakError("simulado: no conectado")
         loop = asyncio.get_running_loop()
+        if uuid.startswith("9a66fa0a") and len(data) >= 13:
+            # PCMD: flag, roll, pitch, yaw, vertical
+            self.drone.pcmd.append(struct.unpack("<Bbbbb", bytes(data[6:11])))
         if uuid.startswith("9a66fa0b") and len(data) >= 6:
             seq = data[1]
             cmd = (data[2], data[3], struct.unpack("<H", data[4:6])[0])

@@ -81,6 +81,8 @@ def crear_handler(ctl):
                 "/api/cortar_motores": lambda: ctl.cortar_motores(),
                 "/api/girar": lambda: ctl.girar(sel, p.get("grados", 90)),
                 "/api/calibrar": lambda: ctl.calibrar(sel),
+                "/api/compensacion": lambda: ctl.ajustar_compensacion(p.get("address", ""), p.get("eje", ""),
+                                                                    p.get("delta"), p.get("valor")),
                 "/api/etiqueta": lambda: ctl.poner_etiqueta(p.get("address", ""), p.get("etiqueta", "")),
             }
             accion = rutas.get(self.path)

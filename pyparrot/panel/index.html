@@ -74,6 +74,11 @@
   .signal i.on { background: var(--accent); }
   .err { color: var(--bad); font-size: 12px; margin-top: 8px; }
   .card .actions { margin-top: 12px; display: flex; gap: 8px; }
+  .comp { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .comp .ln { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+  .comp button { padding: 2px 9px; font-size: 13px; border-radius: 6px; }
+  .comp b { display: inline-block; min-width: 34px; text-align: center; color: var(--text); font-variant-numeric: tabular-nums; }
+  .comp b.on { color: var(--accent); }
   .card .actions button { flex: 1; padding: 6px 8px; font-size: 13px; }
 
   .empty { grid-column: 1 / -1; text-align: center; padding: 50px 20px; color: var(--muted); background: var(--panel);
@@ -218,6 +223,18 @@ function battery(d) {
          '<span class="pct" style="color:' + color + '">' + b + "%</span>";
 }
 
+function compHtml(d) {
+  const c = d.comp || { adelante: 0, lateral: 0 };
+  const fila = (eje, menos, mas, etiqueta) =>
+    '<div class="ln"><span>' + etiqueta + '</span><span>' +
+    '<button data-act="comp" data-eje="' + eje + '" data-d="-1" title="' + menos + '">−</button> ' +
+    '<b class="' + (c[eje] ? "on" : "") + '">' + (c[eje] > 0 ? "+" : "") + c[eje] + '</b> ' +
+    '<button data-act="comp" data-eje="' + eje + '" data-d="1" title="' + mas + '">+</button></span></div>';
+  return '<div class="comp" title="Empuje fijo para que el dron no se desplace solo. Se aplica solo con el dron quieto en el aire y se puede ajustar en vuelo.">Compensación' +
+    fila("adelante", "más hacia atrás", "más hacia delante", "Adelante (si se va atrás: +)") +
+    fila("lateral", "más hacia la izquierda", "más hacia la derecha", "Lateral (si se va a la izq.: +)") + "</div>";
+}
+
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 function render() {
@@ -237,6 +254,7 @@ function render() {
         '<span class="status ' + cls + '"><span class="dot" style="background:currentColor"></span>' + txt + "</span>" +
         '<div class="row">' + battery(d) + "</div>" +
         (d.error && d.estado === "error" ? '<div class="err">' + esc(d.error) + "</div>" : "") +
+        compHtml(d) +
         '<div class="actions">' + (connected
           ? '<button data-act="disconnect">Desconectar</button>'
           : '<button data-act="connect">Conectar</button>') + "</div></div>";
@@ -306,6 +324,10 @@ $("#grid").addEventListener("click", async (ev) => {
   if (act === "connect") return api("/api/conectar", { drones: [a] });
   if (act === "disconnect") return api("/api/desconectar", { drones: [a] });
   if (act === "rename") return startRename(card, a);
+  if (act === "comp") {
+    const b = ev.target.closest("[data-act]");
+    return api("/api/compensacion", { address: a, eje: b.dataset.eje, delta: parseInt(b.dataset.d, 10) });
+  }
   if (ev.target.tagName === "INPUT") return;
   sel.has(a) ? sel.delete(a) : sel.add(a);
   render();

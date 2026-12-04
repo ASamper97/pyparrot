@@ -47,6 +47,7 @@ class Dron:
         self._hilo = None
         self._aterrizar_hasta = 0.0
         self._ultimo_aterrizar = 0.0
+        self._compensando = False      # si en la última vuelta se envió compensación
         self._vuelo_prueba = None      # segundos en el aire pedidos para un vuelo de prueba
         self._aterrizar_en = 0.0       # momento en que el vuelo de prueba debe aterrizar
 
@@ -74,6 +75,7 @@ class Dron:
             "vuelo": self.vuelo(),
             "bateria": self.bateria(),
             "error": self.error,
+            "comp": self.c.compensacion(self.address),
         }
 
     # ---------------- órdenes ----------------
@@ -157,6 +159,7 @@ class Dron:
                     continue
 
                 self._servicio_aterrizaje()
+                self._servicio_compensacion()
                 self.mambo.smart_sleep(0.1)
 
                 vuelo = self.vuelo()
@@ -252,6 +255,25 @@ class Dron:
         self.mambo.flat_trim()
         self.c.log("ok", "%s: calibrado (flat trim)" % self.c.nombre(self.address))
 
+    def _servicio_compensacion(self):
+        """
+        Mientras el dron está quieto en el aire, le manda un pequeño empuje fijo (como el 'trim' de un
+        mando de radiocontrol) para contrarrestar su tendencia a desplazarse. Nunca durante el despegue,
+        el aterrizaje o una orden de aterrizar.
+        """
+        comp = self.c.compensacion(self.address)
+        adelante, lateral = comp["adelante"], comp["lateral"]
+        activo = (self.vuelo() in ("hovering", "flying") and time.monotonic() > self._aterrizar_hasta
+                  and (adelante or lateral))
+        if activo:
+            self.mambo.fly_direct(roll=lateral, pitch=adelante, yaw=0, vertical_movement=0)
+            self._compensando = True
+        elif self._compensando:
+            # deja de empujar: un último mensaje a cero
+            if self.vuelo() in ("hovering", "flying"):
+                self.mambo.fly_direct(roll=0, pitch=0, yaw=0, vertical_movement=0)
+            self._compensando = False
+
     def _cortar_motores(self):
         self._aterrizar_hasta = 0.0
         self.mambo.emergency()
@@ -272,6 +294,8 @@ class Controlador:
         self._log_lock = threading.Lock()
         self.archivo_etiquetas = archivo_etiquetas
         self.etiquetas = self._cargar_etiquetas()
+        self.archivo_compensaciones = "compensaciones_simuladas.json" if simulado else "compensaciones.json"
+        self.compensaciones = self._cargar_json(self.archivo_compensaciones)
         self.ultimo_contacto = time.monotonic()
         self.arranque = "%x" % int(time.time() * 1000)   # cambia en cada arranque del panel
         self.paginas = {}              # id de cada pestaña del panel -> última vez que preguntó
@@ -310,6 +334,39 @@ class Controlador:
                 return json.load(f)
         except Exception:
             return {}
+
+    @staticmethod
+    def _cargar_json(ruta):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    LIMITE_COMPENSACION = 25
+
+    def compensacion(self, address):
+        c = self.compensaciones.get(address) or {}
+        return {"adelante": int(c.get("adelante", 0)), "lateral": int(c.get("lateral", 0))}
+
+    def ajustar_compensacion(self, address, eje, delta=None, valor=None):
+        """eje: 'adelante' (+ hacia delante) o 'lateral' (+ hacia la derecha). En % de la inclinación máxima."""
+        if address not in self.drones or eje not in ("adelante", "lateral"):
+            return {"ok": False, "error": "Dron o eje no válido"}
+        c = self.compensacion(address)
+        nuevo = int(valor) if valor is not None else c[eje] + int(delta or 0)
+        nuevo = max(-self.LIMITE_COMPENSACION, min(self.LIMITE_COMPENSACION, nuevo))
+        c[eje] = nuevo
+        self.compensaciones[address] = c
+        try:
+            with open(self.archivo_compensaciones, "w", encoding="utf-8") as f:
+                json.dump(self.compensaciones, f, indent=2)
+        except Exception as e:
+            self.log("aviso", "No se pudo guardar la compensación: %s" % e)
+        d = self.drones[address]
+        self.evento(d, "compensacion", "adelante=%d lateral=%d" % (c["adelante"], c["lateral"]))
+        self.log("info", "%s: compensación adelante %+d, lateral %+d" % (self.nombre(address), c["adelante"], c["lateral"]))
+        return {"ok": True, "comp": c}
 
     def poner_etiqueta(self, address, etiqueta):
         etiqueta = (etiqueta or "").strip()[:30]
