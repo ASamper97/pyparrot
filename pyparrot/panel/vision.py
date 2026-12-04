@@ -1,0 +1,305 @@
+"""
+Visión (fase 3, parte 1): una cámara cenital ve las etiquetas ArUco de los drones.
+
+- Lee una cámara (webcam, o el iPhone a través de Camo/DroidCam, que aparece como webcam).
+- Busca las etiquetas (diccionario ArUco 4x4_50, las del PDF de etiquetas).
+- Para cada etiqueta da su posición en centímetros respecto al centro de la imagen y su rumbo
+  (hacia dónde apunta la flecha DELANTE), usando el tamaño conocido de la etiqueta (5 cm) como escala.
+- Genera el vídeo con las marcas dibujadas para verlo en el panel.
+
+Aún no corrige la deformación de la lente (eso es la parte 2: calibración con el tablero).
+"""
+import math
+import sys
+import threading
+import time
+
+import cv2
+import numpy as np
+
+DICCIONARIO = cv2.aruco.DICT_4X4_50
+LADO_ETIQUETA_CM = 5.0
+
+
+def _detector():
+    params = cv2.aruco.DetectorParameters()
+    params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+    return cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(DICCIONARIO), params)
+
+
+def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM):
+    """
+    :return: (etiquetas, cm_por_px) donde etiquetas es una lista de dicts
+             {id, x, y, rumbo, px, py, lado_px} con x a la derecha, y hacia arriba (cm, desde el centro
+             de la imagen) y rumbo en grados (0 = arriba en la imagen, sentido horario).
+    """
+    gris = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    esquinas, ids, _ = detector.detectMarkers(gris)
+    if ids is None:
+        return [], None
+    alto, ancho = gris.shape[:2]
+    cx0, cy0 = ancho / 2.0, alto / 2.0
+    crudas = []
+    lados = []
+    for c, mid in zip(esquinas, ids.flatten()):
+        p = c.reshape(4, 2)          # sup-izq, sup-der, inf-der, inf-izq (según la propia etiqueta)
+        centro = p.mean(axis=0)
+        frente = (p[0] + p[1]) / 2.0 - (p[3] + p[2]) / 2.0     # de abajo a arriba de la etiqueta = DELANTE
+        rumbo = (math.degrees(math.atan2(frente[0], -frente[1])) + 360) % 360
+        lado = float(np.mean([np.linalg.norm(p[i] - p[(i + 1) % 4]) for i in range(4)]))
+        lados.append(lado)
+        crudas.append((int(mid), centro, rumbo, lado, p))
+    cm_por_px = lado_cm / float(np.median(lados))
+    etiquetas = []
+    for mid, centro, rumbo, lado, p in crudas:
+        etiquetas.append({
+            "id": mid,
+            "x": round(float(centro[0] - cx0) * cm_por_px, 1),
+            "y": round(float(cy0 - centro[1]) * cm_por_px, 1),
+            "rumbo": round(float(rumbo), 1),
+            "px": float(centro[0]), "py": float(centro[1]),
+            "lado_px": round(lado, 1),
+            "esquinas": p,
+        })
+    return etiquetas, cm_por_px
+
+
+def dibujar(frame, etiquetas, nombres=None):
+    """Marca cada etiqueta: contorno, número y flecha de rumbo."""
+    nombres = nombres or {}
+    alto, ancho = frame.shape[:2]
+    cv2.drawMarker(frame, (ancho // 2, alto // 2), (160, 160, 160), cv2.MARKER_CROSS, 24, 1)
+    for e in etiquetas:
+        p = e["esquinas"].astype(int)
+        cv2.polylines(frame, [p.reshape(-1, 1, 2)], True, (255, 182, 63), 2)
+        c = (int(e["px"]), int(e["py"]))
+        r = math.radians(e["rumbo"])
+        largo = max(30, int(e["lado_px"] * 1.4))
+        punta = (int(c[0] + largo * math.sin(r)), int(c[1] - largo * math.cos(r)))
+        cv2.arrowedLine(frame, c, punta, (80, 185, 63), 3, tipLength=0.3)
+        texto = nombres.get(e["id"], "Etiqueta %d" % e["id"])
+        cv2.putText(frame, texto, (c[0] + 12, c[1] + int(e["lado_px"])), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                    (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.putText(frame, texto, (c[0] + 12, c[1] + int(e["lado_px"])), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                    (255, 255, 255), 1, cv2.LINE_AA)
+    return frame
+
+
+class FuenteSimulada:
+    """
+    Cámara simulada: suelo con motas y una etiqueta por dron simulado. Mientras el dron simulado
+    está en el aire, su etiqueta se va desplazando hacia atrás, como los Mambo reales.
+    """
+    PX_POR_CM = 8.0
+
+    def __init__(self, ancho=1280, alto=720):
+        self.ancho, self.alto = ancho, alto
+        rng = np.random.default_rng(1)
+        fondo = np.full((alto, ancho, 3), 215, np.uint8)
+        for _ in range(9000):
+            x, y = int(rng.integers(0, ancho)), int(rng.integers(0, alto))
+            g = int(rng.integers(40, 160))
+            cv2.circle(fondo, (x, y), int(rng.integers(1, 4)), (g, g, g), -1)
+        self.fondo = fondo
+        self.dic = cv2.aruco.getPredefinedDictionary(DICCIONARIO)
+        # posiciones iniciales en cm (x, y) y rumbo: en fila, mirando hacia arriba
+        self.drones = {i: [(-60 + 30 * (i - 1)), 0.0, 0.0] for i in range(1, 6)}
+        self.t = time.monotonic()
+
+    def _volando(self, numero):
+        try:
+            from pyparrot.panel import simulador
+            lista = list(simulador.DRONES.values())
+            return numero <= len(lista) and lista[numero - 1].state in (1, 2, 3, 4)
+        except Exception:
+            return False
+
+    def leer(self):
+        ahora = time.monotonic()
+        dt, self.t = ahora - self.t, ahora
+        frame = self.fondo.copy()
+        for num, d in self.drones.items():
+            if self._volando(num):
+                r = math.radians(d[2])
+                v = 8.0 * dt                            # 8 cm/s hacia atrás
+                d[0] -= v * math.sin(r)
+                d[1] -= v * math.cos(r)
+            self._pintar(frame, num, d)
+        time.sleep(1 / 20.0)
+        return True, frame
+
+    def _pintar(self, frame, num, d):
+        lado = int(LADO_ETIQUETA_CM * self.PX_POR_CM)
+        celda = lado // 6
+        img = cv2.aruco.generateImageMarker(self.dic, num, lado)
+        img = cv2.copyMakeBorder(img, celda, celda, celda, celda, cv2.BORDER_CONSTANT, value=255)
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+        n = img.shape[0]
+        cx = self.ancho / 2 + d[0] * self.PX_POR_CM
+        cy = self.alto / 2 - d[1] * self.PX_POR_CM
+        M = cv2.getRotationMatrix2D((n / 2, n / 2), -d[2], 1.0)
+        M[0, 2] += cx - n / 2
+        M[1, 2] += cy - n / 2
+        mascara = cv2.warpAffine(np.full((n, n), 255, np.uint8), M, (self.ancho, self.alto))
+        rot = cv2.warpAffine(img, M, (self.ancho, self.alto))
+        frame[mascara > 0] = rot[mascara > 0]
+
+    def reiniciar(self):
+        self.__init__(self.ancho, self.alto)
+
+    def release(self):
+        pass
+
+
+def abrir_camara(indice):
+    """Abre una webcam (o el iPhone a través de Camo/DroidCam) en 1280x720."""
+    if sys.platform == "win32":
+        cap = cv2.VideoCapture(indice, cv2.CAP_DSHOW)
+        if not cap.isOpened():
+            cap = cv2.VideoCapture(indice, cv2.CAP_MSMF)
+    else:
+        cap = cv2.VideoCapture(indice)
+    if not cap.isOpened():
+        return None
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+    ok, _ = cap.read()
+    if not ok:
+        cap.release()
+        return None
+    return cap
+
+
+def buscar_camaras(maximo=5):
+    """Prueba los índices 0..maximo-1 y devuelve los que dan imagen (con su resolución)."""
+    encontradas = []
+    for i in range(maximo):
+        cap = abrir_camara(i)
+        if cap is None:
+            continue
+        ancho = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        alto = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        cap.release()
+        encontradas.append({"indice": i, "resolucion": "%dx%d" % (ancho, alto)})
+    return encontradas
+
+
+class Camara:
+    """Hilo que lee la cámara, detecta etiquetas y guarda el último resultado y la última imagen (JPEG)."""
+
+    def __init__(self, al_detectar=None):
+        self.al_detectar = al_detectar      # callback(etiquetas) en cada imagen
+        self.nombres = {}                   # id de etiqueta -> nombre a mostrar en el vídeo
+        self._hilo = None
+        self._parar = threading.Event()
+        self._cv = threading.Condition()
+        self._jpeg = None
+        self._n_jpeg = 0
+        self.fuente = None
+        self.activa = False
+        self.error = None
+        self.fps = 0.0
+        self.ancho = self.alto = 0
+        self.cm_por_px = None
+        self.etiquetas = {}                 # id -> dict con su última detección y 'visto' (monotonic)
+
+    # ---------- control ----------
+    def iniciar(self, fuente):
+        self.detener()
+        self.error = None
+        self.fuente = fuente
+        self._parar.clear()
+        self._hilo = threading.Thread(target=self._bucle, name="camara", daemon=True)
+        self._hilo.start()
+
+    def detener(self):
+        self._parar.set()
+        if self._hilo is not None:
+            self._hilo.join(3)
+        self._hilo = None
+        self.activa = False
+
+    # ---------- lectura ----------
+    def ultimo_jpeg(self, despues_de=0, espera=1.0):
+        with self._cv:
+            if self._n_jpeg <= despues_de:
+                self._cv.wait(espera)
+            return self._n_jpeg, self._jpeg
+
+    def estado(self):
+        ahora = time.monotonic()
+        return {
+            "activa": self.activa,
+            "fuente": self.fuente,
+            "error": self.error,
+            "fps": round(self.fps, 1),
+            "resolucion": "%dx%d" % (self.ancho, self.alto) if self.ancho else None,
+            "cm_por_px": round(self.cm_por_px, 3) if self.cm_por_px else None,
+            "zona_cm": [round(self.ancho * self.cm_por_px), round(self.alto * self.cm_por_px)]
+            if self.cm_por_px and self.ancho else None,
+            "etiquetas": [{"id": e["id"], "x": e["x"], "y": e["y"], "rumbo": e["rumbo"],
+                           "edad": round(ahora - e["visto"], 2)}
+                          for e in sorted(self.etiquetas.values(), key=lambda e: e["id"])],
+        }
+
+    def posicion(self, numero, max_edad=0.5):
+        e = self.etiquetas.get(numero)
+        if e is None or time.monotonic() - e["visto"] > max_edad:
+            return None
+        return {"x": e["x"], "y": e["y"], "rumbo": e["rumbo"]}
+
+    # ---------- hilo ----------
+    def _bucle(self):
+        detector = _detector()
+        cap = None
+        try:
+            if self.fuente == "sim":
+                cap = FuenteSimulada()
+            else:
+                cap = abrir_camara(int(self.fuente))
+            if cap is None:
+                self.error = "No se pudo abrir la cámara %s" % self.fuente
+                return
+            self.activa = True
+            t_fps, n = time.monotonic(), 0
+            while not self._parar.is_set():
+                ok, frame = cap.read() if not isinstance(cap, FuenteSimulada) else cap.leer()
+                if not ok or frame is None:
+                    self.error = "La cámara no da imagen"
+                    time.sleep(0.2)
+                    continue
+                self.error = None
+                self.alto, self.ancho = frame.shape[:2]
+                etiquetas, cm_por_px = detectar(frame, detector)
+                ahora = time.monotonic()
+                if cm_por_px:
+                    # escala suavizada (todas las etiquetas a la misma altura)
+                    self.cm_por_px = cm_por_px if self.cm_por_px is None else 0.8 * self.cm_por_px + 0.2 * cm_por_px
+                for e in etiquetas:
+                    e["visto"] = ahora
+                    self.etiquetas[e["id"]] = e
+                if self.al_detectar is not None:
+                    try:
+                        self.al_detectar(etiquetas)
+                    except Exception:
+                        pass
+                dibujar(frame, etiquetas, self.nombres)
+                ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                if ok:
+                    with self._cv:
+                        self._jpeg = buf.tobytes()
+                        self._n_jpeg += 1
+                        self._cv.notify_all()
+                n += 1
+                if ahora - t_fps >= 1.0:
+                    self.fps = n / (ahora - t_fps)
+                    t_fps, n = ahora, 0
+        except Exception as e:
+            self.error = str(e)
+        finally:
+            self.activa = False
+            try:
+                if cap is not None:
+                    cap.release()
+            except Exception:
+                pass

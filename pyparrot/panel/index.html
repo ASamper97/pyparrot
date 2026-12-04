@@ -81,6 +81,18 @@
   .comp b.on { color: var(--accent); }
   .card .actions button { flex: 1; padding: 6px 8px; font-size: 13px; }
 
+  .tag { margin-top: 8px; font-size: 12px; color: var(--muted); }
+  .tag b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .tag.off b { color: var(--warn); }
+  .camsec { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
+  .camsec h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0 0 10px; }
+  .camsec select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 8px; }
+  .camgrid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 14px; margin-top: 12px; align-items: start; }
+  @media (max-width: 1300px) { .camgrid { grid-template-columns: 1fr; } }
+  .video { background: #000; border-radius: 10px; overflow: hidden; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 0; }
+  .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #mapa { width: 100%; aspect-ratio: 1; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; }
+  .camnote { font-size: 12px; color: var(--muted); margin-top: 8px; }
   .empty { grid-column: 1 / -1; text-align: center; padding: 50px 20px; color: var(--muted); background: var(--panel);
            border: 1px dashed var(--line); border-radius: var(--radius); }
   .empty b { color: var(--text); display: block; font-size: 16px; margin-bottom: 6px; }
@@ -137,6 +149,23 @@
       <button id="disconnect">Desconectar</button>
     </div>
     <div id="grid"></div>
+    <div class="camsec">
+      <h2>Cámara cenital (fase 3)</h2>
+      <div class="toolbar" style="margin-bottom:0">
+        <button id="camBuscar">Buscar cámaras</button>
+        <select id="camSel"><option value="">Elige una cámara…</option></select>
+        <button id="camOn" class="primary">Iniciar cámara</button>
+        <button id="camOff">Detener</button>
+        <span id="camInfo" class="sel"></span>
+      </div>
+      <div class="camgrid">
+        <div class="video" id="video"><span>Cámara apagada.<br>Pulsa «Buscar cámaras», elige el iPhone (Camo) y «Iniciar cámara».</span></div>
+        <div>
+          <canvas id="mapa" width="760" height="760"></canvas>
+          <div class="camnote">Mapa visto desde arriba, en cm desde el centro de la imagen. Cuadrícula de 50 cm. La flecha es hacia dónde mira cada dron. El dron «Dron N» es la etiqueta N.</div>
+        </div>
+      </div>
+    </div>
   </section>
   <aside>
     <h2>Registro</h2>
@@ -235,6 +264,15 @@ function compHtml(d) {
     fila("lateral", "más hacia la izquierda", "más hacia la derecha", "Lateral (si se va a la izq.: +)") + "</div>";
 }
 
+function tagHtml(d) {
+  const cam = state.camara || {};
+  if (d.etiqueta == null) return '<div class="tag">Ponle de nombre «Dron N» para asociarle la etiqueta N</div>';
+  if (!cam.activa) return '<div class="tag">Etiqueta ' + d.etiqueta + '</div>';
+  if (!d.pos) return '<div class="tag off">Etiqueta ' + d.etiqueta + ': <b>la cámara no la ve</b></div>';
+  return '<div class="tag">Etiqueta ' + d.etiqueta + ': <b>x ' + d.pos.x.toFixed(0) + ' · y ' + d.pos.y.toFixed(0) +
+         ' cm · ' + d.pos.rumbo.toFixed(0) + '°</b></div>';
+}
+
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
 function render() {
@@ -254,6 +292,7 @@ function render() {
         '<span class="status ' + cls + '"><span class="dot" style="background:currentColor"></span>' + txt + "</span>" +
         '<div class="row">' + battery(d) + "</div>" +
         (d.error && d.estado === "error" ? '<div class="err">' + esc(d.error) + "</div>" : "") +
+        tagHtml(d) +
 
         '<div class="actions">' + (connected
           ? '<button data-act="disconnect">Desconectar</button>'
@@ -277,9 +316,89 @@ function render() {
   $("#tabsWarn").style.display = tabs > 1 ? "block" : "none";
   $("#tabsWarn").textContent = "⚠ Hay " + tabs + " pestañas del panel abiertas. Cierra las que sobren y deja solo una: " +
     "mientras quede alguna abierta, el panel no hace aterrizar los drones al cerrar las demás.";
+  renderCam();
   $("#mode").textContent = state.simulado ? "SIMULADO" : "REAL";
   $("#mode").className = "badge " + (state.simulado ? "sim" : "real");
 }
+
+let camVideoOn = false;
+function renderCam() {
+  const cam = state.camara || {};
+  const info = $("#camInfo");
+  if (cam.activa) {
+    info.textContent = (cam.resolucion || "") + " · " + (cam.fps || 0) + " img/s · " + (cam.etiquetas || []).filter(e => e.edad < 0.5).length +
+      " etiquetas visibles" + (cam.zona_cm ? " · zona " + (cam.zona_cm[0] / 100).toFixed(1) + " × " + (cam.zona_cm[1] / 100).toFixed(1) + " m" : "");
+  } else {
+    info.textContent = cam.error ? cam.error : "";
+  }
+  $("#camOn").disabled = !!cam.activa;
+  $("#camOff").disabled = !cam.activa;
+  if (cam.activa && !camVideoOn) {
+    $("#video").innerHTML = '<img alt="cámara" onerror="camVideoOn=false" src="/api/camara.mjpg?t=' + Date.now() + '">';
+    camVideoOn = true;
+  } else if (!cam.activa && camVideoOn) {
+    $("#video").innerHTML = "<span>Cámara apagada.</span>";
+    camVideoOn = false;
+  }
+  dibujarMapa(cam);
+}
+
+function dibujarMapa(cam) {
+  const cv = $("#mapa"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  // escala: que quepa la zona que ve la cámara, o 3 m por defecto
+  const zona = cam.zona_cm ? Math.max(cam.zona_cm[0], cam.zona_cm[1]) : 300;
+  const k = (W - 40) / zona;                       // px de mapa por cm
+  const cx = W / 2, cy = H / 2;
+  g.strokeStyle = "#ffffff10"; g.lineWidth = 1;
+  for (let c = -Math.ceil(zona / 100) * 50; c <= zona; c += 50) {
+    g.beginPath(); g.moveTo(cx + c * k, 0); g.lineTo(cx + c * k, H); g.stroke();
+    g.beginPath(); g.moveTo(0, cy - c * k); g.lineTo(W, cy - c * k); g.stroke();
+  }
+  if (cam.zona_cm) {
+    g.strokeStyle = "#3fb6ff66"; g.setLineDash([8, 6]);
+    g.strokeRect(cx - cam.zona_cm[0] / 2 * k, cy - cam.zona_cm[1] / 2 * k, cam.zona_cm[0] * k, cam.zona_cm[1] * k);
+    g.setLineDash([]);
+  }
+  g.strokeStyle = "#ffffff30";
+  g.beginPath(); g.moveTo(cx - 10, cy); g.lineTo(cx + 10, cy); g.moveTo(cx, cy - 10); g.lineTo(cx, cy + 10); g.stroke();
+  const porEtiqueta = {};
+  for (const d of state.drones || []) if (d.etiqueta != null) porEtiqueta[d.etiqueta] = d;
+  g.font = "600 22px Segoe UI, system-ui, sans-serif"; g.textAlign = "center";
+  for (const e of cam.etiquetas || []) {
+    const d = porEtiqueta[e.id];
+    const viejo = e.edad > 0.5;
+    const volando = d && ["takingoff", "hovering", "flying", "landing"].includes(d.vuelo);
+    const x = cx + e.x * k, y = cy - e.y * k, r = e.rumbo * Math.PI / 180;
+    g.save(); g.translate(x, y); g.rotate(r);
+    g.globalAlpha = viejo ? 0.3 : 1;
+    g.fillStyle = volando ? "#a371f7" : (d ? "#3fb950" : "#8b98a5");
+    g.beginPath(); g.moveTo(0, -22); g.lineTo(15, 16); g.lineTo(0, 8); g.lineTo(-15, 16); g.closePath(); g.fill();
+    g.restore();
+    g.globalAlpha = viejo ? 0.4 : 1;
+    g.fillStyle = "#e6edf3";
+    g.fillText(d ? (d.label || d.name) : "Etiqueta " + e.id, x, y + 44);
+    g.globalAlpha = 1;
+  }
+  if (!cam.activa) {
+    g.fillStyle = "#8b98a5"; g.font = "22px Segoe UI, system-ui, sans-serif";
+    g.fillText("Cámara apagada", cx, cy - 30);
+  }
+}
+
+$("#camBuscar").onclick = async () => {
+  $("#camBuscar").disabled = true; $("#camBuscar").textContent = "Buscando…";
+  try {
+    const r = await fetch("/api/camara/fuentes", { cache: "no-store" });
+    const data = await r.json();
+    if (!data.ok) { addLog([{ id: 0, t: new Date().toTimeString().slice(0, 8), nivel: "error", texto: "Orden no realizada: " + data.error }]); return; }
+    const sel = $("#camSel");
+    sel.innerHTML = data.fuentes.length ? "" : '<option value="">No se ha encontrado ninguna cámara</option>';
+    for (const f of data.fuentes) { const o = document.createElement("option"); o.value = f.valor; o.textContent = f.texto; sel.appendChild(o); }
+  } finally { $("#camBuscar").disabled = false; $("#camBuscar").textContent = "Buscar cámaras"; }
+};
+$("#camOn").onclick = () => api("/api/camara/iniciar", { fuente: $("#camSel").value });
+$("#camOff").onclick = () => api("/api/camara/detener", {});
 
 function addLog(entries) {
   const box = $("#log");

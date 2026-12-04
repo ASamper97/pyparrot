@@ -47,6 +47,10 @@ def crear_handler(ctl):
                 self.send_header("Content-Length", str(len(cuerpo)))
                 self.end_headers()
                 self.wfile.write(cuerpo)
+            elif self.path.startswith("/api/camara.mjpg"):
+                self._mjpeg()
+            elif self.path.startswith("/api/camara/fuentes"):
+                self._json(ctl.camara_fuentes())
             elif self.path.startswith("/api/estado"):
                 q = parse_qs(urlparse(self.path).query)
                 try:
@@ -58,6 +62,29 @@ def crear_handler(ctl):
                 self._json(datos)
             else:
                 self._json({"ok": False, "error": "no encontrado"}, 404)
+
+        def _mjpeg(self):
+            """Vídeo de la cámara con las marcas, como MJPEG (lo muestra un <img> sin más)."""
+            cam = ctl.camara
+            if cam is None:
+                return self._json({"ok": False, "error": "cámara no iniciada"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            n, sin_imagen = 0, 0
+            try:
+                while sin_imagen < 50:
+                    n2, jpeg = cam.ultimo_jpeg(n, espera=0.2)
+                    if jpeg is None or n2 == n:
+                        sin_imagen += 1
+                        continue
+                    sin_imagen, n = 0, n2
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg))
+                    self.wfile.write(jpeg)
+                    self.wfile.write(b"\r\n")
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
 
         def do_POST(self):
             # solo peticiones desde la propia página (evita que otra web abierta mande órdenes)
@@ -81,6 +108,8 @@ def crear_handler(ctl):
                 "/api/cortar_motores": lambda: ctl.cortar_motores(),
                 "/api/girar": lambda: ctl.girar(sel, p.get("grados", 90)),
                 "/api/calibrar": lambda: ctl.calibrar(sel),
+                "/api/camara/iniciar": lambda: ctl.camara_iniciar(p.get("fuente")),
+                "/api/camara/detener": lambda: ctl.camara_detener(),
                 "/api/compensacion": lambda: ctl.ajustar_compensacion(p.get("address", ""), p.get("eje", ""),
                                                                     p.get("delta"), p.get("valor")),
                 "/api/etiqueta": lambda: ctl.poner_etiqueta(p.get("address", ""), p.get("etiqueta", "")),

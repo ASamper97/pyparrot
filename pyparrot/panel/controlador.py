@@ -16,6 +16,7 @@ import asyncio
 import collections
 import json
 import os
+import re
 import threading
 import time
 
@@ -76,7 +77,8 @@ class Dron:
             "vuelo": self.vuelo(),
             "bateria": self.bateria(),
             "error": self.error,
-            "comp": self.c.compensacion(self.address),
+            "etiqueta": self.c.numero_etiqueta(self.address),
+            "pos": self.c.posicion_dron(self.address),
         }
 
     # ---------------- órdenes ----------------
@@ -327,6 +329,8 @@ class Controlador:
         self.paginas = {}              # id de cada pestaña del panel -> última vez que preguntó
         self._temporizadores = []
         self.registro = Registro("registros_simulados" if simulado else "registros")
+        self.camara = None                  # se crea al iniciar la cámara (requiere OpenCV)
+        self._ultimo_registro_pos = 0.0
         threading.Thread(target=self._vigilancia, name="vigilancia", daemon=True).start()
         self.log("info", "Panel iniciado en modo %s" % ("SIMULADO" if simulado else "REAL (Bluetooth)"))
 
@@ -411,6 +415,80 @@ class Controlador:
         ahora = time.monotonic()
         return sum(1 for t in list(self.paginas.values()) if ahora - t <= segundos)
 
+    # ---------------- cámara (fase 3) ----------------
+    def numero_etiqueta(self, address):
+        """El número de etiqueta sale del nombre del dron: 'Dron 3' lleva la etiqueta 3."""
+        m = re.search(r"\d+", self.etiquetas.get(address, ""))
+        return int(m.group()) if m else None
+
+    def posicion_dron(self, address):
+        n = self.numero_etiqueta(address)
+        if n is None or self.camara is None or not self.camara.activa:
+            return None
+        return self.camara.posicion(n)
+
+    def _al_detectar(self, etiquetas):
+        # cada 0,5 s, la posición de cada etiqueta vista queda en el registro (para medir desplazamientos)
+        ahora = time.monotonic()
+        if ahora - self._ultimo_registro_pos < 0.5:
+            return
+        self._ultimo_registro_pos = ahora
+        por_numero = {self.numero_etiqueta(a): d for a, d in list(self.drones.items())}
+        for e in etiquetas:
+            d = por_numero.get(e["id"])
+            detalle = "x=%.1f y=%.1f rumbo=%.0f" % (e["x"], e["y"], e["rumbo"])
+            if d is not None:
+                self.registro.evento(self.nombre(d.address), d.address, "posicion", detalle, d.bateria(), d.vuelo())
+            else:
+                self.registro.evento("etiqueta %d" % e["id"], "", "posicion", detalle)
+
+    def _crear_camara(self):
+        if self.camara is None:
+            from pyparrot.panel.vision import Camara
+            self.camara = Camara(al_detectar=self._al_detectar)
+        return self.camara
+
+    def camara_fuentes(self):
+        try:
+            from pyparrot.panel.vision import buscar_camaras
+        except ImportError as e:
+            return {"ok": False, "error": "Falta OpenCV: vuelve a ejecutar 0_instalar.bat (%s)" % e}
+        if self.camara is not None and self.camara.activa:
+            return {"ok": False, "error": "Detén la cámara antes de buscar otras"}
+        fuentes = [{"valor": str(c["indice"]), "texto": "Cámara %d (%s)" % (c["indice"], c["resolucion"])}
+                   for c in buscar_camaras()]
+        if self.simulado:
+            fuentes.insert(0, {"valor": "sim", "texto": "Cámara simulada"})
+        self.log("info", "Cámaras encontradas: %s" % (", ".join(f["texto"] for f in fuentes) or "ninguna"))
+        return {"ok": True, "fuentes": fuentes}
+
+    def camara_iniciar(self, fuente):
+        try:
+            cam = self._crear_camara()
+        except ImportError as e:
+            return {"ok": False, "error": "Falta OpenCV: vuelve a ejecutar 0_instalar.bat (%s)" % e}
+        if fuente in (None, ""):
+            return {"ok": False, "error": "Elige una cámara"}
+        cam.iniciar(str(fuente))
+        self.log("info", "Iniciando cámara %s" % fuente)
+        self.evento(None, "camara_iniciar", str(fuente))
+        return {"ok": True}
+
+    def camara_detener(self):
+        if self.camara is not None:
+            self.camara.detener()
+            self.log("info", "Cámara detenida")
+            self.evento(None, "camara_detener")
+        return {"ok": True}
+
+    def estado_camara(self):
+        if self.camara is None:
+            return {"activa": False}
+        # nombres de los drones para dibujarlos en el vídeo
+        self.camara.nombres = {self.numero_etiqueta(a): self.nombre(a) for a in list(self.drones)
+                               if self.numero_etiqueta(a) is not None}
+        return self.camara.estado()
+
     def estado(self, pagina=None):
         ahora = time.monotonic()
         self.ultimo_contacto = ahora
@@ -420,6 +498,7 @@ class Controlador:
                 if ahora - t > 30:
                     self.paginas.pop(k, None)
         return {
+            "camara": self.estado_camara(),
             "arranque": self.arranque,
             "pestanas": self.paginas_activas(),
             "simulado": self.simulado,
@@ -638,4 +717,6 @@ class Controlador:
         for d in self.drones.values():
             if d._hilo is not None:
                 d._hilo.join(max(0.1, limite - time.monotonic()))
+        if self.camara is not None:
+            self.camara.detener()
         self.registro.cerrar()
