@@ -4,6 +4,7 @@ since it knows what to do with it.
 """
 import struct
 import untangle
+from pyparrot.commandsandsensors.DroneCommandParser import xml_classes
 from pyparrot.utils.colorPrint import color_print
 import os
 from os.path import join
@@ -160,7 +161,7 @@ class DroneSensorParser:
             #color_print("looking for project id %d in %s" % (project_id, project_xml))
             if (project_id == int(project_xml.project['id'])):
                 #color_print("looking for myclass_id %d" % myclass_id)
-                for c in project_xml.project.myclass:
+                for c in xml_classes(project_xml.project):
                     #color_print("looking for cmd_id %d" % cmd_id)
                     if int(c['id']) == myclass_id:
                         for cmd_child in c.cmd:

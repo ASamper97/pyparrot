@@ -1,48 +1,61 @@
 """
-Find the BLE address for a mambo.  To run this,
+Find the BLE address of every Parrot Mambo / Swing nearby. To run this:
 
-sudo python findMambo.py
+    python -m pyparrot.scripts.findMinidrone            (scans for 10 s)
+    python -m pyparrot.scripts.findMinidrone --timeout 20
 
-Note that the sudo is necessary for BLE permissions on linux.  It is only needed on
-this program and nothing else.
+Works on Windows, Linux and macOS (uses bleak). On Linux no sudo is needed with bleak.
+On macOS the "address" printed is a CoreBluetooth UUID; use it as the address anyway.
 
-Author: Amy McGovern
+Make sure the drones are switched on and NOT connected to a phone app.
+
+Original author: Amy McGovern. bleak port: ASamper97 fork.
 """
+import argparse
+import asyncio
 
-try:
-    from bluepy.btle import Scanner, DefaultDelegate
-    BLEAvailable = True
-except:
-    BLEAvailable = False
+from bleak import BleakScanner
 
-class ScanDelegate(DefaultDelegate):
-    def __init__(self):
-        DefaultDelegate.__init__(self)
+MINIDRONE_NAMES = ("Mambo", "Swing")
 
-    def handleDiscovery(self, dev, isNewDev, isNewData):
-        if isNewDev:
-            print("Discovered device", dev.addr)
-        elif isNewData:
-            print("Received new data from", dev.addr)
+
+async def _scan(timeout):
+    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+    drones = []
+    for device, adv in found.values():
+        name = adv.local_name or device.name or ""
+        if any(n in name for n in MINIDRONE_NAMES):
+            drones.append({"address": device.address, "name": name, "rssi": adv.rssi})
+    drones.sort(key=lambda d: d["rssi"], reverse=True)
+    return drones
+
+
+def find_minidrones(timeout=10.0):
+    """
+    Scan for minidrones.
+
+    :param timeout: seconds to scan
+    :return: list of dicts {"address", "name", "rssi"}, strongest signal first
+    """
+    return asyncio.run(_scan(timeout))
+
 
 def main():
-    scanner = Scanner().withDelegate(ScanDelegate())
-    devices = scanner.scan(10.0)
+    parser = argparse.ArgumentParser(description="Find Parrot Mambo / Swing drones over Bluetooth LE")
+    parser.add_argument("--timeout", type=float, default=10.0, help="seconds to scan (default 10)")
+    args = parser.parse_args()
 
-    for dev in devices:
-        #print "Device %s (%s), RSSI=%d dB" % (dev.addr, dev.addrType, dev.rssi)
-        for (adtype, desc, value) in dev.getScanData():
-            #print "  %s = %s" % (desc, value)
-            if (desc == "Complete Local Name"):
-                if ("Mambo" in value):
-                    print("FOUND A MAMBO!")
-                    print("Device %s (%s), RSSI=%d dB" % (dev.addr, dev.addrType, dev.rssi))
-                    print("  %s = %s" % (desc, value))
+    print("Scanning for %.0f s..." % args.timeout)
+    drones = find_minidrones(args.timeout)
+    if not drones:
+        print("No Mambo/Swing found. Are they on, charged and not connected to a phone?")
+        return
 
-                elif ("Swing" in value):
-                    print("FOUND A SWING!")
-                    print("Device %s (%s), RSSI=%d dB" % (dev.addr, dev.addrType, dev.rssi))
-                    print("  %s = %s" % (desc, value))
+    for d in drones:
+        print("FOUND %-20s address %s  RSSI %d dB" % (d["name"], d["address"], d["rssi"]))
+
+    print("\nAddresses (copy into your script):")
+    print(" ".join(d["address"] for d in drones))
 
 
 if __name__ == "__main__":
