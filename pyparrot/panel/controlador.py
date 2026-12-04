@@ -130,7 +130,15 @@ class Dron:
             self.c.log("ok", "%s: conectado" % nombre)
             self.c.evento(self, "conectado", "%.1f s" % (time.monotonic() - t_inicio))
 
+            ultima_vuelta = time.monotonic()
             while not self._parar:
+                # mide si el hilo de este dron se queda bloqueado (Bluetooth saturado o lento)
+                ahora = time.monotonic()
+                if ahora - ultima_vuelta > 1.0:
+                    self.c.evento(self, "retraso_ble", "%.2f s sin poder atender al dron" % (ahora - ultima_vuelta))
+                    if ahora - ultima_vuelta > 2.0:
+                        self.c.log("aviso", "%s: Bluetooth lento (%.1f s de retraso)" % (nombre, ahora - ultima_vuelta))
+                ultima_vuelta = ahora
                 orden = self._siguiente()
                 if orden is not None:
                     titulo, funcion = orden
@@ -195,8 +203,14 @@ class Dron:
         if self.vuelo() != "landed":
             return
         self.c.log("info", "%s: despegando" % self.c.nombre(self.address))
-        if not self.mambo.takeoff():
+        t0 = time.monotonic()
+        ok = self.mambo.takeoff()
+        tardo = time.monotonic() - t0
+        if not ok:
             self.c.log("aviso", "%s: el dron no confirmó el despegue" % self.c.nombre(self.address))
+        if not ok or tardo > 0.4:
+            # el dron confirma en ~0,1 s; más tiempo significa paquetes perdidos y reintentos por Bluetooth
+            self.c.evento(self, "despegue_lento", "confirmado=%s en %.2f s" % (ok, tardo))
 
     def programar_vuelo_prueba(self, segundos):
         self._vuelo_prueba = float(segundos)
