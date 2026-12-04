@@ -4,176 +4,176 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Panel del enjambre · Parrot Mambo</title>
+<title>Enjambre Mambo</title>
 <style>
-  /* Dos tintas: hielo = en tierra / información, sodio = en el aire / acción. Rojo solo para alarma. */
+  /* Claro y limpio. Cada color significa una sola cosa:
+     verde = en el aire y estable, negro = en tierra, ámbar = despegando, aterrizando o precaución,
+     rojo = alarma, azul = seleccionado, gris = sin conexión */
   :root {
-    --noche: #0a0e18; --placa: #111827; --placa2: #172033; --linea: #222d44;
-    --tinta: #d9e1ee; --bruma: #7a87a2;
-    --hielo: #9cc4ff; --hielo-o: #9cc4ff26;
-    --sodio: #ffb047; --sodio-o: #ffb04726;
-    --alarma: #ff5a4f; --alarma-o: #ff5a4f22;
-    /* alias usados por el código */
-    --bg: var(--noche); --panel: var(--placa); --panel2: var(--placa2); --line: var(--linea);
-    --text: var(--tinta); --muted: var(--bruma); --accent: var(--hielo);
-    --ok: var(--hielo); --warn: var(--sodio); --bad: var(--alarma); --fly: var(--sodio);
-    --radius: 4px;
-    --letra: "Bahnschrift", "DIN Alternate", "D-DIN", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --fondo: #ffffff; --marco: #e4e7eb; --marco2: #cdd3da; --relleno: #f4f6f8;
+    --texto: #15191e; --apagado: #6b7480;
+    --verde: #0e9f50; --ambar: #c27700; --rojo: #d92d20; --cian: #1f6fd1; --selec: #eaf2fd;
+    /* alias que usa el código */
+    --muted: var(--apagado);
+    --letra: "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+    --estrecha: "Bahnschrift SemiCondensed", "Bahnschrift", "Arial Narrow", sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; min-height: 100%; }
-  body { color: var(--tinta); font: 14px/1.5 var(--letra); font-variant-numeric: tabular-nums;
-         background: radial-gradient(1200px 700px at 30% -10%, #16213a 0%, transparent 60%),
-                     radial-gradient(900px 600px at 100% 110%, #1d1709 0%, transparent 55%), var(--noche);
-         background-attachment: fixed; }
-  ::selection { background: var(--hielo-o); }
-  button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--linea); background: var(--placa2);
-           border-radius: var(--radius); padding: 8px 14px; transition: border-color .15s, background .15s, opacity .15s; }
-  button:hover:not(:disabled) { border-color: var(--hielo); }
-  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--hielo); outline-offset: 2px; }
-  button:disabled { opacity: .35; cursor: not-allowed; }
-  button.primary { background: transparent; border-color: var(--hielo); color: var(--hielo); }
-  button.primary:hover:not(:disabled) { background: var(--hielo-o); }
-  button.go { background: var(--sodio); border-color: var(--sodio); color: #1d1204; font-weight: 600; }
-  button.go:hover:not(:disabled) { border-color: #fff3; }
-  button.danger { background: var(--alarma); border-color: var(--alarma); color: #fff; font-weight: 700; }
-  input[type=number], input[type=text], select { font: inherit; color: var(--tinta); background: var(--noche);
-           border: 1px solid var(--linea); border-radius: var(--radius); padding: 6px 8px; }
-  input[type=number] { width: 64px; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--fondo); color: var(--texto); font: 14px/1.4 var(--letra); font-variant-numeric: tabular-nums;
+         display: grid; grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; }
+  button { font: inherit; color: var(--texto); cursor: pointer; background: #fff; border: 1px solid var(--marco2);
+           border-radius: 3px; padding: 6px 12px; }
+  button:hover:not(:disabled) { border-color: var(--cian); color: var(--cian); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--cian); outline-offset: 1px; }
+  button:disabled { color: #b4bac2; border-color: var(--marco); background: #fff; cursor: not-allowed; }
+  button.go { background: var(--verde); border-color: var(--verde); color: #fff; font-weight: 600; }
+  button.go:hover:not(:disabled) { color: #fff; background: #0b8743; border-color: #0b8743; }
+  button.go:disabled { background: #fff; color: #b4bac2; border-color: var(--marco); }
+  button.danger { background: var(--rojo); border-color: var(--rojo); color: #fff; font-weight: 700; }
+  button.danger:hover { color: #fff; background: #b8241a; border-color: #b8241a; }
+  input[type=number], input[type=text], select { font: inherit; color: var(--texto); background: #fff;
+           border: 1px solid var(--marco2); border-radius: 2px; padding: 5px 7px; }
+  input[type=number] { width: 60px; }
 
-  header { display: flex; align-items: center; gap: 18px; padding: 14px 24px; border-bottom: 1px solid var(--linea);
-           background: #0a0e18e6; backdrop-filter: blur(6px); position: sticky; top: 0; z-index: 5; }
-  header h1 { font-size: 21px; margin: 0; font-weight: 300; font-stretch: 87.5%; letter-spacing: .3px; }
-  header h1 b { font-weight: 600; }
-  .badge { font-size: 12px; padding: 2px 9px; border-radius: 2px; border: 1px solid currentColor; }
-  .badge.sim { color: var(--sodio); }
-  .badge.real { color: var(--hielo); }
-  /* lectura doble: cuántos en tierra y cuántos en el aire */
-  .duo { display: flex; border: 1px solid var(--linea); border-radius: var(--radius); overflow: hidden; }
-  .duo span { padding: 4px 12px; font-size: 13px; color: var(--bruma); display: flex; align-items: baseline; gap: 6px; }
-  .duo b { font-size: 18px; font-weight: 600; }
-  .duo .t b { color: var(--hielo); }
-  .duo .a { border-left: 1px solid var(--linea); }
-  .duo .a b { color: var(--sodio); }
-  .duo .a.on { background: var(--sodio-o); }
-  .server { font-size: 12px; color: var(--bruma); display: flex; align-items: center; gap: 6px; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--hielo); display: inline-block; }
-  .dot.off { background: var(--alarma); }
+  /* ---- cabecera ---- */
+  header { display: flex; align-items: center; gap: 22px; padding: 8px 16px; border-bottom: 1px solid var(--marco); }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  #mode { font-size: 13px; color: var(--apagado); }
+  #mode.sim { color: var(--ambar); }
+  .lectura { display: flex; gap: 18px; padding-left: 22px; border-left: 1px solid var(--marco); }
+  .lectura span { color: var(--apagado); font-size: 13px; display: flex; align-items: baseline; gap: 7px; }
+  .lectura b { font-size: 24px; font-weight: 600; color: var(--texto); line-height: 1; }
+  .lectura .a.on b { color: var(--verde); }
+  .server { font-size: 12px; color: var(--apagado); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; background: var(--verde); display: inline-block; }
+  .dot.off { background: var(--rojo); }
   .spacer { flex: 1; }
-  #landAll { font-size: 16px; padding: 12px 24px; letter-spacing: .2px; box-shadow: 0 0 0 4px var(--alarma-o), 0 0 28px #ff5a4f40; }
-  .hint { font-size: 11px; color: var(--bruma); text-align: center; margin-top: 4px; }
-  #cut { position: relative; overflow: hidden; background: transparent; border-color: #5c2522; color: #ff9a92; font-size: 12px; padding: 8px 12px; }
-  #cut .fill { position: absolute; inset: 0; width: 0; background: #ff5a4f55; transition: none; }
+  #cut { position: relative; overflow: hidden; background: #fff; border-color: #f0b4ae; color: var(--rojo); font-size: 13px; }
+  #cut:hover { color: var(--rojo); border-color: var(--rojo); }
+  #cut .fill { position: absolute; inset: 0; width: 0; background: #d92d2040; }
   #cut span { position: relative; }
-  .tabswarn { background: var(--sodio-o); color: var(--sodio); border-bottom: 1px solid #ffb04755; padding: 10px 24px; font-weight: 600; }
+  #landAll { font-size: 16px; padding: 9px 20px; }
+  #landAll small { font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .tabswarn { background: #fff4e0; color: #7a4a00; border-bottom: 1px solid #f1d29a; padding: 6px 16px; font-weight: 600; }
 
-  main { display: grid; grid-template-columns: 1fr 340px; gap: 20px; padding: 20px 24px; align-items: start; }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  /* ---- dos mitades: flota (izquierda) y vista desde arriba (derecha) ---- */
+  main { display: grid; grid-template-columns: minmax(540px, 1fr) minmax(0, 1fr); min-height: 0; }
+  .mitad { display: flex; flex-direction: column; min-height: 0; padding: 12px 16px; }
+  .mitad + .mitad { border-left: 1px solid var(--marco); }
+  h2 { font-size: 13px; font-weight: 600; color: var(--apagado); margin: 0 0 8px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .toolbar .sel { color: var(--apagado); font-size: 13px; margin: 0 4px; }
+  .sep { width: 1px; height: 24px; background: var(--marco); margin: 0 4px; }
 
-  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
-  .toolbar .sel { color: var(--bruma); margin-right: 6px; }
-  .sep { width: 1px; height: 26px; background: var(--linea); margin: 0 6px; }
-
-  #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
-  .card { background: var(--placa); border: 1px solid var(--linea); border-left: 3px solid var(--bruma); border-radius: var(--radius);
-          padding: 14px 14px 14px 13px; cursor: pointer; user-select: none; position: relative; transition: border-color .15s, box-shadow .15s; }
-  .card.st-ok { border-left-color: var(--hielo); }
-  .card.st-fly { border-left-color: var(--sodio); box-shadow: inset 60px 0 60px -60px var(--sodio-o); }
-  .card.st-warn { border-left-color: var(--sodio); }
-  .card.st-bad { border-left-color: var(--alarma); }
-  .card.selected { border-color: var(--hielo); box-shadow: 0 0 0 1px var(--hielo), 0 0 24px #9cc4ff1f; }
-  .card.selected.st-fly { border-left-color: var(--sodio); }
-  .card .top { display: flex; align-items: center; gap: 9px; }
-  .card .check { width: 16px; height: 16px; border-radius: 2px; border: 1.5px solid var(--bruma); flex: none; display: grid; place-items: center; }
-  .card.selected .check { background: var(--hielo); border-color: var(--hielo); }
-  .card.selected .check::after { content: ""; width: 4px; height: 8px; border: solid var(--noche); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
-  .card .name { font-weight: 600; font-size: 17px; font-stretch: 87.5%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .card .rename { background: none; border: none; padding: 2px 4px; color: var(--bruma); font-size: 13px; }
-  .card .addr { color: var(--bruma); font-size: 11.5px; letter-spacing: .4px; margin: 1px 0 12px 25px; }
-  .status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; padding: 0; background: none; }
+  /* tabla de drones */
+  .cols, .card { display: grid; grid-template-columns: 18px minmax(112px, 1.3fr) 108px minmax(84px, .8fr) minmax(104px, 1fr) 92px;
+                 column-gap: 10px; align-items: center; }
+  .cols { font-size: 12px; color: var(--apagado); padding: 0 8px 4px; border-bottom: 1px solid var(--marco); }
+  #grid { flex: none; max-height: 46%; overflow-y: auto; }
+  .card { padding: 7px 8px; border-bottom: 1px solid var(--marco); cursor: pointer; user-select: none; border-left: 3px solid transparent; }
+  .card:hover { background: var(--relleno); }
+  .card.selected:hover { background: #dfeafb; }
+  .card.selected { background: var(--selec); border-left-color: var(--cian); }
+  .card .check { width: 15px; height: 15px; border: 1.5px solid var(--marco2); border-radius: 2px; background: #fff; display: grid; place-items: center; }
+  .card.selected .check { background: var(--cian); border-color: var(--cian); }
+  .card.selected .check::after { content: ""; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+  .card .who { min-width: 0; }
+  .card .name { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .card .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .rename { background: none; border: none; padding: 0 3px; color: var(--apagado); font-size: 13px; }
+  .card .addr { color: var(--apagado); font: 11.5px var(--estrecha); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
   .status .dot { background: currentColor; }
-  .status.ok { color: var(--hielo); } .status.warn { color: var(--sodio); } .status.bad { color: var(--alarma); }
-  .status.fly { color: var(--sodio); } .status.off { color: var(--bruma); }
-  .status.pulse .dot { animation: pulse 1s infinite; }
-  @keyframes pulse { 50% { opacity: .2; } }
+  .status.ok { color: var(--texto); } .status.fly { color: var(--verde); } .status.warn { color: var(--ambar); }
+  .status.bad { color: var(--rojo); } .status.off { color: var(--apagado); }
+  .status.pulse .dot { animation: pulse 1s steps(2) infinite; }
+  @keyframes pulse { 50% { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .status.pulse .dot { animation: none; } }
-  .row { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; gap: 10px; }
-  .battery { flex: 1; height: 4px; background: var(--placa2); border-radius: 0; overflow: hidden; }
+  .err { color: var(--rojo); font-size: 11.5px; font-weight: 400; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .battery { flex: 1; height: 6px; background: var(--marco); border-radius: 3px; overflow: hidden; }
   .battery > div { height: 100%; }
-  .pct { width: 44px; text-align: right; font-weight: 600; font-size: 15px; }
-  .signal { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
-  .signal i { width: 3px; background: var(--linea); }
-  .signal i.on { background: var(--hielo); }
-  .err { color: var(--alarma); font-size: 12px; margin-top: 8px; }
-  .card .actions { margin-top: 12px; display: flex; gap: 8px; }
-  .card .actions button { flex: 1; padding: 6px 8px; font-size: 13px; background: transparent; }
+  .pct { width: 38px; text-align: right; font-weight: 600; }
+  .signal { display: inline-flex; gap: 2px; align-items: flex-end; height: 13px; margin-left: auto; flex: none; }
+  .signal i { width: 3px; background: var(--marco); }
+  .signal i.on { background: var(--texto); }
+  .tag { font: 13px var(--estrecha); color: var(--apagado); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag b { color: var(--texto); font-weight: 600; }
+  .tag .rumbo { margin-left: 10px; color: var(--texto); }
+  .tag .rumbo i { display: inline-block; font-style: normal; margin-right: 3px; }
+  .tag.off b { color: var(--ambar); }
+  .card .actions button { width: 100%; padding: 4px 4px; font-size: 12.5px; }
+  .empty { padding: 26px 10px; color: var(--apagado); border-bottom: 1px solid var(--marco); }
+  .empty b { color: var(--texto); display: block; font-size: 16px; margin-bottom: 2px; }
 
-  .tag { margin-top: 8px; font-size: 12.5px; color: var(--bruma); }
-  .tag b { color: var(--tinta); font-weight: 500; }
-  .tag.off b { color: var(--sodio); }
-  .camsec { margin-top: 24px; border-top: 1px solid var(--linea); padding-top: 18px; }
-  .camsec h2 { font-size: 19px; font-weight: 300; font-stretch: 87.5%; margin: 0 0 12px; }
-  .camgrid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; margin-top: 14px; align-items: start; }
-  @media (max-width: 1300px) { .camgrid { grid-template-columns: 1fr; } }
-  /* el visor: esquinas de encuadre, como una cámara */
-  .video { position: relative; background: #05070c; aspect-ratio: 16 / 9; display: grid; place-items: center; color: var(--bruma);
-           font-size: 13px; text-align: center; border: 1px solid var(--linea); }
-  .video::before, .video::after { content: ""; position: absolute; width: 22px; height: 22px; border: 2px solid var(--hielo); pointer-events: none; z-index: 1; }
-  .video::before { top: 8px; left: 8px; border-right: 0; border-bottom: 0; }
-  .video::after { bottom: 8px; right: 8px; border-left: 0; border-top: 0; }
+  /* registro: ocupa lo que sobra de la mitad izquierda */
+  .registro { flex: 1; min-height: 90px; display: flex; flex-direction: column; margin-top: 14px; }
+  #log { flex: 1; overflow-y: auto; border: 1px solid var(--marco); background: var(--relleno); border-radius: 3px; padding: 4px 10px; font: 12.5px/1.45 var(--estrecha); }
+  #log div { padding: 2px 0; overflow-wrap: anywhere; }
+  #log .t { color: var(--apagado); margin-right: 10px; }
+  #log .ok { color: var(--verde); } #log .aviso { color: var(--ambar); } #log .error { color: var(--rojo); }
+
+  /* vista desde arriba */
+  .vista { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(200px, 1fr); gap: 14px; }
+  .plano { position: relative; min-height: 0; }
+  #mapa { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .lado { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .video { background: var(--relleno); border: 1px solid var(--marco); border-radius: 3px; overflow: hidden; aspect-ratio: 16 / 9; display: grid; place-items: center;
+           color: var(--apagado); font-size: 13px; text-align: center; padding: 8px; }
   .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  #mapa { width: 100%; aspect-ratio: 1; display: block; }
-  .camnote { font-size: 12px; color: var(--bruma); margin-top: 8px; line-height: 1.45; }
-  .empty { grid-column: 1 / -1; text-align: center; padding: 56px 20px; color: var(--bruma);
-           border: 1px dashed var(--linea); border-radius: var(--radius); }
-  .empty b { color: var(--tinta); display: block; font-size: 20px; font-weight: 300; font-stretch: 87.5%; margin-bottom: 6px; }
+  #camInfo { font: 13px var(--estrecha); color: var(--apagado); }
+  .leyenda { font-size: 12.5px; color: var(--apagado); line-height: 1.6; }
+  .leyenda i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; }
 
-  aside { background: #0d1320cc; border: 1px solid var(--linea); border-radius: var(--radius); display: flex; flex-direction: column;
-          max-height: calc(100vh - 116px); position: sticky; top: 90px; }
-  aside h2 { font-size: 17px; font-weight: 300; font-stretch: 87.5%; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--linea); }
-  #log { overflow-y: auto; padding: 6px 16px 10px; font-size: 12.5px; flex: 1; min-height: 200px; }
-  #log div { padding: 5px 0; border-bottom: 1px solid #ffffff07; overflow-wrap: anywhere; }
-  #log .t { color: var(--bruma); margin-right: 8px; }
-  #log .ok { color: var(--hielo); } #log .aviso { color: var(--sodio); } #log .error { color: var(--alarma); }
-
-  .modal-bg { position: fixed; inset: 0; background: #03050acc; backdrop-filter: blur(3px); display: none; place-items: center; z-index: 20; }
+  /* ventana de despegue */
+  .modal-bg { position: fixed; inset: 0; background: #15191e66; display: none; place-items: center; z-index: 20; }
   .modal-bg.open { display: grid; }
-  .modal { background: var(--placa); border: 1px solid var(--linea); border-top: 3px solid var(--sodio); border-radius: var(--radius); width: min(540px, 92vw); padding: 22px 24px; }
-  .modal h3 { margin: 0 0 4px; font-size: 24px; font-weight: 300; font-stretch: 87.5%; }
-  .modal .sub { color: var(--bruma); margin-bottom: 14px; }
-  .modal label { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; cursor: pointer; }
-  .modal input[type=checkbox], .modal input[type=radio] { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--sodio); }
-  .modal .box { border: 1px solid var(--linea); border-radius: var(--radius); padding: 8px 12px; margin: 10px 0; }
-  .modal .problems { color: var(--alarma); background: var(--alarma-o); border: 1px solid #ff5a4f55; border-radius: var(--radius); padding: 10px 12px; margin: 10px 0; }
-  .modal .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-  .list { font-size: 13px; color: var(--bruma); }
+  .modal { background: #fff; border: 1px solid var(--marco2); border-top: 3px solid var(--verde); border-radius: 3px; box-shadow: 0 12px 40px #15191e33; width: min(540px, 94vw);
+           max-height: calc(100vh - 32px); overflow-y: auto; padding: 18px 20px; }
+  .modal h3 { margin: 0 0 2px; font-size: 20px; font-weight: 600; }
+  .modal .sub { color: var(--apagado); margin-bottom: 10px; }
+  .modal label { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; cursor: pointer; }
+  .modal input[type=checkbox], .modal input[type=radio] { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--verde); }
+  .modal .box { border: 1px solid var(--marco); padding: 6px 12px; margin: 8px 0; }
+  .modal .problems { color: var(--rojo); background: #fdeceb; border: 1px solid #f0b4ae; padding: 8px 12px; margin: 8px 0; }
+  .modal .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+  .list { font-size: 13px; color: var(--apagado); }
+
+  /* en pantallas estrechas se apila y entonces sí hay desplazamiento */
+  @media (max-width: 1100px) {
+    body { overflow: auto; display: block; }
+    main { grid-template-columns: 1fr; }
+    .mitad + .mitad { border-left: 0; border-top: 1px solid var(--marco); }
+    #grid { max-height: none; }
+    .registro { height: 260px; flex: none; }
+    .vista { grid-template-columns: 1fr; }
+    .plano { height: 440px; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <h1><b>Enjambre</b> panel de vuelo</h1>
-  <span id="mode" class="badge real">Real</span>
-  <div class="duo" title="Drones conectados en tierra y en el aire">
-    <span class="t"><b id="nTierra">0</b>en tierra</span><span class="a" id="duoAire"><b id="nAire">0</b>en el aire</span>
+  <h1>Enjambre Mambo</h1>
+  <span id="mode">Real</span>
+  <div class="lectura" title="Drones conectados en tierra y en el aire">
+    <span class="t">En tierra <b id="nTierra">0</b></span><span class="a" id="duoAire">En el aire <b id="nAire">0</b></span>
   </div>
   <span class="server"><span id="srvDot" class="dot"></span><span id="srvTxt">Conectado al servidor</span></span>
   <div class="spacer"></div>
-  <button id="cut" title="Mantén pulsado 1 segundo: corta los motores y los drones caen"><div class="fill"></div><span>Cortar motores (mantener)</span></button>
-  <div>
-    <button id="landAll" class="danger">Aterrizar todos</button>
-    <div class="hint">o pulsa la barra espaciadora</div>
-  </div>
+  <button id="cut" title="Mantén pulsado 1 segundo: corta los motores y los drones caen"><div class="fill"></div><span>Cortar motores (mantener 1 s)</span></button>
+  <button id="landAll" class="danger" title="También con la barra espaciadora">Aterrizar todos<small>espacio</small></button>
 </header>
 
 <div id="tabsWarn" class="tabswarn" style="display:none"></div>
 <main>
-  <section>
+  <section class="mitad">
     <div class="toolbar">
-      <button id="scan" class="primary">Buscar drones</button>
+      <button id="scan">Buscar drones</button>
       <div class="sep"></div>
-      <span class="sel" id="selCount">0 seleccionados</span>
       <button id="selAll">Todos</button>
       <button id="selNone">Ninguno</button>
+      <span class="sel" id="selCount">0 seleccionados</span>
       <div class="sep"></div>
       <button id="connect">Conectar</button>
       <button id="calib" title="Con los drones en el suelo, sobre una superficie plana: les enseña qué es estar nivelado. Hazlo antes de volar si se desplazan solos.">Calibrar</button>
@@ -183,29 +183,37 @@
       <button id="turnR" title="Girar 90° a la derecha">↻ 90°</button>
       <button id="disconnect">Desconectar</button>
     </div>
+    <div class="cols"><span></span><span>Dron</span><span>Estado</span><span>Batería</span><span>Posición en cm</span><span></span></div>
     <div id="grid"></div>
-    <div class="camsec">
-      <h2>Cámara cenital</h2>
-      <div class="toolbar" style="margin-bottom:0">
-        <button id="camBuscar">Buscar cámaras</button>
-        <select id="camSel"><option value="">Elige una cámara…</option></select>
-        <button id="camOn" class="primary">Iniciar cámara</button>
-        <button id="camOff">Detener</button>
-        <span id="camInfo" class="sel"></span>
-      </div>
-      <div class="camgrid">
+    <div class="registro">
+      <h2>Registro</h2>
+      <div id="log"></div>
+    </div>
+  </section>
+
+  <section class="mitad">
+    <div class="toolbar">
+      <button id="camBuscar">Buscar cámaras</button>
+      <select id="camSel"><option value="">Elige una cámara…</option></select>
+      <button id="camOn">Iniciar cámara</button>
+      <button id="camOff">Detener</button>
+    </div>
+    <div class="vista">
+      <div class="plano"><canvas id="mapa"></canvas></div>
+      <div class="lado">
         <div class="video" id="video"><span>Cámara apagada.<br>Pulsa «Buscar cámaras», elige el iPhone (Camo) y «Iniciar cámara».</span></div>
-        <div>
-          <canvas id="mapa" width="760" height="760"></canvas>
-          <div class="camnote">Vista desde arriba, con el centro de la imagen en el centro. Un anillo cada 50 cm. Cada flecha apunta hacia donde mira el dron: azul en tierra, ámbar en el aire. «Dron N» lleva la etiqueta N.</div>
+        <div id="camInfo"></div>
+        <div class="leyenda">
+          Vista desde arriba. Cuadrícula de 50 cm; la línea más marcada, cada metro. El recuadro azul es lo que ve la cámara.<br>
+          <i style="background:var(--texto)"></i>En tierra<br>
+          <i style="background:var(--verde)"></i>En el aire<br>
+          <i style="background:var(--ambar)"></i>Despegando o aterrizando<br>
+          <i style="border:1px solid var(--apagado)"></i>Etiqueta sin dron asociado<br>
+          La flecha apunta hacia donde mira el dron. «Dron N» lleva la etiqueta N.
         </div>
       </div>
     </div>
   </section>
-  <aside>
-    <h2>Registro</h2>
-    <div id="log"></div>
-  </aside>
 </main>
 
 <div class="modal-bg" id="modal">
@@ -264,7 +272,7 @@ function statusOf(d) {
   if (d.estado !== "conectado") return ["Desconectado", "off"];
   switch (d.vuelo) {
     case "landed": return ["En tierra", "ok"];
-    case "takingoff": return ["Despegando", "fly pulse"];
+    case "takingoff": return ["Despegando", "warn pulse"];
     case "hovering": return ["En el aire", "fly"];
     case "flying": return ["Volando", "fly"];
     case "landing": return ["Aterrizando", "warn pulse"];
@@ -282,30 +290,20 @@ function signal(rssi) {
 function battery(d) {
   if (d.bateria == null) return '<div class="battery"></div><span class="pct" style="color:var(--muted)">—</span>';
   const b = d.bateria, low = b < state.bateria_minima;
-  const color = low ? "var(--alarma)" : b < 50 ? "var(--sodio)" : "var(--hielo)";
+  const color = low ? "var(--rojo)" : b < 50 ? "var(--ambar)" : "var(--verde)";
   return '<div class="battery" title="' + (low ? "Batería por debajo del mínimo para despegar" : "") + '"><div style="width:' + b + '%;background:' + color + '"></div></div>' +
          '<span class="pct" style="color:' + color + '">' + b + "%</span>";
 }
 
-function compHtml(d) {
-  const c = d.comp || { adelante: 0, lateral: 0 };
-  const fila = (eje, menos, mas, etiqueta) =>
-    '<div class="ln"><span>' + etiqueta + '</span><span>' +
-    '<button data-act="comp" data-eje="' + eje + '" data-d="-1" title="' + menos + '">−</button> ' +
-    '<b class="' + (c[eje] ? "on" : "") + '">' + (c[eje] > 0 ? "+" : "") + c[eje] + '</b> ' +
-    '<button data-act="comp" data-eje="' + eje + '" data-d="1" title="' + mas + '">+</button></span></div>';
-  return '<div class="comp" title="Empuje fijo para que el dron no se desplace solo. Se aplica solo con el dron quieto en el aire y se puede ajustar en vuelo.">Compensación' +
-    fila("adelante", "más hacia atrás", "más hacia delante", "Adelante (si se va atrás: +)") +
-    fila("lateral", "más hacia la izquierda", "más hacia la derecha", "Lateral (si se va a la izq.: +)") + "</div>";
-}
-
 function tagHtml(d) {
   const cam = state.camara || {};
-  if (d.etiqueta == null) return '<div class="tag">Ponle de nombre «Dron N» para asociarle la etiqueta N</div>';
+  if (d.etiqueta == null) return '<div class="tag" title="Ponle de nombre «Dron N» para asociarle la etiqueta N">Sin etiqueta</div>';
   if (!cam.activa) return '<div class="tag">Etiqueta ' + d.etiqueta + '</div>';
-  if (!d.pos) return '<div class="tag off">Etiqueta ' + d.etiqueta + ': <b>la cámara no la ve</b></div>';
-  return '<div class="tag">Etiqueta ' + d.etiqueta + ': <b>x ' + d.pos.x.toFixed(0) + ' · y ' + d.pos.y.toFixed(0) +
-         ' cm · ' + d.pos.rumbo.toFixed(0) + '°</b></div>';
+  if (!d.pos) return '<div class="tag off">Etiqueta ' + d.etiqueta + ': <b>no se ve</b></div>';
+  const n = (v) => String(Math.round(v) || 0).replace("-", "−");
+  return '<div class="tag" title="Etiqueta ' + d.etiqueta + '">x <b>' + n(d.pos.x) + '</b>  y <b>' + n(d.pos.y) +
+         '</b><span class="rumbo" title="Hacia dónde mira"><i style="transform:rotate(' + d.pos.rumbo.toFixed(0) + 'deg)">↑</i>' +
+         d.pos.rumbo.toFixed(0) + '°</span></div>';
 }
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -315,20 +313,20 @@ function render() {
   const g = $("#grid");
   if (!state.drones.length) {
     g.innerHTML = '<div class="empty"><b>' + (state.buscando ? "Buscando drones…" : "Ningún dron todavía") + "</b>" +
-      (state.buscando ? "Espera unos segundos." : "Enciende los Mambo (sin conectarlos al móvil) y pulsa <b style='display:inline'>Buscar drones</b>.") + "</div>";
+      (state.buscando ? "Espera unos segundos." : "Enciende los Mambo (sin conectarlos al móvil) y pulsa «Buscar drones».") + "</div>";
   } else {
     g.innerHTML = state.drones.map(d => {
       const [txt, cls] = statusOf(d);
       const connected = d.estado === "conectado" || d.estado === "conectando";
       return '<div class="card st-' + cls.split(" ")[0] + (sel.has(d.address) ? " selected" : "") + '" data-a="' + esc(d.address) + '">' +
-        '<div class="top"><span class="check"></span><span class="name">' + esc(droneName(d)) + "</span>" +
+        '<span class="check"></span>' +
+        '<div class="who"><div class="name"><span>' + esc(droneName(d)) + "</span>" +
         '<button class="rename" data-act="rename" title="Cambiar nombre">✎</button>' + signal(d.rssi) + "</div>" +
-        '<div class="addr">' + esc(d.address) + (d.label ? " · " + esc(d.name) : "") + "</div>" +
-        '<span class="status ' + cls + '"><span class="dot" style="background:currentColor"></span>' + txt + "</span>" +
+        '<div class="addr">' + esc(d.address) + (d.label ? "  " + esc(d.name) : "") + "</div></div>" +
+        '<div><span class="status ' + cls + '"><span class="dot"></span>' + txt + "</span>" +
+        (d.error && d.estado === "error" ? '<div class="err" title="' + esc(d.error) + '">' + esc(d.error).slice(0, 60) + "</div>" : "") + "</div>" +
         '<div class="row">' + battery(d) + "</div>" +
-        (d.error && d.estado === "error" ? '<div class="err">' + esc(d.error) + "</div>" : "") +
         tagHtml(d) +
-
         '<div class="actions">' + (connected
           ? '<button data-act="disconnect">Desconectar</button>'
           : '<button data-act="connect">Conectar</button>') + "</div></div>";
@@ -357,7 +355,7 @@ function render() {
   const enTierra = state.drones.filter(d => d.vuelo === "landed").length;
   $("#nTierra").textContent = enTierra; $("#nAire").textContent = enAire;
   $("#duoAire").classList.toggle("on", enAire > 0);
-  $("#mode").className = "badge " + (state.simulado ? "sim" : "real");
+  $("#mode").className = state.simulado ? "sim" : "";
 }
 
 let camVideoOn = false;
@@ -365,8 +363,8 @@ function renderCam() {
   const cam = state.camara || {};
   const info = $("#camInfo");
   if (cam.activa) {
-    info.textContent = (cam.resolucion || "") + " · " + (cam.fps || 0) + " img/s · " + (cam.etiquetas || []).filter(e => e.edad < 0.5).length +
-      " etiquetas visibles" + (cam.zona_cm ? " · zona " + (cam.zona_cm[0] / 100).toFixed(1) + " × " + (cam.zona_cm[1] / 100).toFixed(1) + " m" : "");
+    info.textContent = (cam.resolucion || "") + ", " + (cam.fps || 0) + " img/s, " + (cam.etiquetas || []).filter(e => e.edad < 0.5).length +
+      " etiquetas visibles" + (cam.zona_cm ? ", zona de " + (cam.zona_cm[0] / 100).toFixed(1) + " × " + (cam.zona_cm[1] / 100).toFixed(1) + " m" : "");
   } else {
     info.textContent = cam.error ? cam.error : "";
   }
@@ -383,53 +381,66 @@ function renderCam() {
 }
 
 function dibujarMapa(cam) {
-  // vista desde arriba, como un radar: anillos cada 50 cm, hielo = en tierra, sodio = en el aire
-  const cv = $("#mapa"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
-  const cx = W / 2, cy = H / 2, R = W / 2 - 6;
+  // vista desde arriba como un plano: cuadrícula de 50 cm, línea marcada cada metro, origen en el centro de la imagen
+  const cv = $("#mapa"), g = cv.getContext("2d");
+  const caja = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const W = Math.max(50, caja.width), H = Math.max(50, caja.height);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const M = 52;                                     // margen para las cotas
+  const zw = cam.zona_cm ? cam.zona_cm[0] : 300, zh = cam.zona_cm ? cam.zona_cm[1] : 300;
+  const k = Math.min((W - 2 * M) / Math.max(zw, 100), (H - 2 * M) / Math.max(zh, 100)) * 0.94;   // px por cm
+  const cx = W / 2, cy = H / 2;
+  const x0 = M, y0 = 4, x1 = W - 4, y1 = H - M + 4;
   g.clearRect(0, 0, W, H);
-  const fondo = g.createRadialGradient(cx, cy, 0, cx, cy, R);
-  fondo.addColorStop(0, "#111b2e"); fondo.addColorStop(1, "#070a12");
-  g.fillStyle = fondo; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
-  const zona = cam.zona_cm ? Math.hypot(cam.zona_cm[0], cam.zona_cm[1]) / 2 : 150;   // radio en cm que cabe
-  const k = R / Math.max(zona, 50);                                                    // px de mapa por cm
-  g.save(); g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.clip();
-  g.lineWidth = 1.5; g.strokeStyle = "#9cc4ff1c";
-  for (let r = 50; r * k < R; r += 50) { g.beginPath(); g.arc(cx, cy, r * k, 0, Math.PI * 2); g.stroke(); }
-  g.beginPath(); g.moveTo(cx - R, cy); g.lineTo(cx + R, cy); g.moveTo(cx, cy - R); g.lineTo(cx, cy + R); g.stroke();
-  g.fillStyle = "#7a87a2"; g.font = "20px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "left";
-  // distancia de cada anillo, abajo a la izquierda, donde suele haber menos drones
-  for (let r = 50; r * k < R - 20; r += 50) g.fillText(r >= 100 ? (r / 100) + " m" : r + " cm", cx - r * k * 0.707 + 6, cy + r * k * 0.707 - 6);
-  if (cam.zona_cm) {
-    g.strokeStyle = "#9cc4ff66"; g.setLineDash([10, 8]);
-    g.strokeRect(cx - cam.zona_cm[0] / 2 * k, cy - cam.zona_cm[1] / 2 * k, cam.zona_cm[0] * k, cam.zona_cm[1] * k);
+  g.fillStyle = "#fafbfc"; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  g.font = "12px Bahnschrift, Segoe UI, sans-serif"; g.fillStyle = "#6b7480";
+  const paso = 50;
+  const cota = (m) => (m === 0 ? "0" : (m > 0 ? "" : "−") + String(Math.abs(m)).replace(".", ",")) + " m";
+  const nx = Math.ceil(Math.max(cx - x0, x1 - cx) / (paso * k)), ny = Math.ceil(Math.max(cy - y0, y1 - cy) / (paso * k));
+  for (let i = -nx; i <= nx; i++) {
+    const x = cx + i * paso * k, metro = i % 2 === 0;
+    g.strokeStyle = i === 0 ? "#9aa3ad" : metro ? "#d3d8de" : "#eceff2"; g.lineWidth = i === 0 ? 1.5 : 1;
+    if (x < x0 || x > x1) continue;
+    g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
+    if (metro || paso * k > 46) { g.textAlign = "center"; g.fillText(cota(i / 2), x, y1 + 17); }
+  }
+  for (let j = -ny; j <= ny; j++) {
+    const y = cy + j * paso * k, metro = j % 2 === 0;
+    g.strokeStyle = j === 0 ? "#9aa3ad" : metro ? "#d3d8de" : "#eceff2"; g.lineWidth = j === 0 ? 1.5 : 1;
+    if (y < y0 || y > y1) continue;
+    g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+    if (metro || paso * k > 30) { g.textAlign = "right"; g.fillText(cota(-j / 2), x0 - 6, y + 4); }
+  }
+  g.strokeStyle = "#cdd3da"; g.lineWidth = 1; g.strokeRect(x0 + .5, y0 + .5, x1 - x0 - 1, y1 - y0 - 1);
+  if (cam.zona_cm) {                               // lo que ve la cámara
+    g.strokeStyle = "#1f6fd1"; g.setLineDash([6, 5]);
+    g.strokeRect(cx - zw / 2 * k, cy - zh / 2 * k, zw * k, zh * k);
     g.setLineDash([]);
   }
   const porEtiqueta = {};
   for (const d of state.drones || []) if (d.etiqueta != null) porEtiqueta[d.etiqueta] = d;
-  g.font = "600 22px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
+  g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip();
+  g.font = "600 13px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
   for (const e of cam.etiquetas || []) {
     const d = porEtiqueta[e.id];
-    const viejo = e.edad > 0.5;
-    const volando = d && ["takingoff", "hovering", "flying", "landing"].includes(d.vuelo);
-    const color = volando ? "#ffb047" : (d ? "#9cc4ff" : "#7a87a2");
+    const v = d && d.vuelo;
+    const color = !d ? "#8b96a3" : ["hovering", "flying"].includes(v) ? "#0e9f50"
+                : ["takingoff", "landing"].includes(v) ? "#c27700" : v === "emergency" ? "#d92d20" : "#15191e";
     const x = cx + e.x * k, y = cy - e.y * k, r = e.rumbo * Math.PI / 180;
+    g.globalAlpha = e.edad > 0.5 ? 0.35 : 1;
     g.save(); g.translate(x, y); g.rotate(r);
-    g.globalAlpha = viejo ? 0.3 : 1;
-    g.shadowColor = color; g.shadowBlur = volando ? 24 : 10;
-    g.fillStyle = color;
-    g.beginPath(); g.moveTo(0, -24); g.lineTo(16, 16); g.lineTo(0, 7); g.lineTo(-16, 16); g.closePath();
-    if (d) g.fill(); else { g.strokeStyle = color; g.lineWidth = 2; g.stroke(); }
+    g.beginPath(); g.moveTo(0, -14); g.lineTo(9, 9); g.lineTo(0, 4); g.lineTo(-9, 9); g.closePath();
+    if (d) { g.fillStyle = color; g.fill(); } else { g.strokeStyle = color; g.lineWidth = 2; g.stroke(); }
     g.restore();
-    g.globalAlpha = viejo ? 0.4 : 1;
-    g.fillStyle = "#d9e1ee";
-    g.fillText(d ? (d.label || d.name) : "Etiqueta " + e.id, x, y + 46);
+    g.fillStyle = color;
+    g.fillText(d ? (d.label || d.name) : "Etiqueta " + e.id, x, y + 26);
     g.globalAlpha = 1;
   }
   g.restore();
-  g.strokeStyle = "#222d44"; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.stroke();
   if (!cam.activa) {
-    g.fillStyle = "#7a87a2"; g.font = "24px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
-    g.fillText("Cámara apagada", cx, cy - 34);
+    g.fillStyle = "#6b7480"; g.font = "14px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
+    g.fillText("Cámara apagada: sin posiciones", cx, y0 + 24);
   }
 }
 
@@ -502,7 +513,7 @@ $("#grid").addEventListener("click", async (ev) => {
 function startRename(card, a) {
   const d = state.drones.find(x => x.address === a);
   renaming = a;
-  const span = card.querySelector(".name");
+  const span = card.querySelector(".name > span");
   span.innerHTML = '<input type="text" maxlength="30" style="width:100%" value="' + esc(d.label || "") + '" placeholder="Ej.: Dron 1">';
   const inp = span.querySelector("input");
   inp.focus();
@@ -583,6 +594,7 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keyup", (e) => { if (e.code === "Space" && e.target.tagName === "BUTTON") e.preventDefault(); });
 document.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) b.blur(); });
 
+window.addEventListener("resize", () => dibujarMapa(state.camara || {}));
 poll();
 </script>
 </body>
