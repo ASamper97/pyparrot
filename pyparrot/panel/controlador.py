@@ -167,6 +167,13 @@ class Dron:
                 if vuelo != ultimo_vuelo:
                     if ultimo_vuelo is not None:
                         self.c.evento(self, "estado", "%s -> %s" % (ultimo_vuelo, vuelo))
+                    # de 'en el aire' a 'en tierra' sin pasar por 'aterrizando': se ha caído
+                    if ultimo_vuelo in ("takingoff", "hovering", "flying") and vuelo == "landed":
+                        self.cancelar_vuelo_prueba()
+                        self._aterrizar_hasta = 0.0
+                        self.c.evento(self, "caida", "de %s a landed sin aterrizar" % ultimo_vuelo)
+                        self.c.log("error", "%s: ¡CAÍDA! Ha pasado de en el aire a en tierra sin aterrizar. "
+                                            "Revisa hélices y motores antes de volver a volar." % nombre)
                     ultimo_vuelo = vuelo
                     # el vuelo de prueba cuenta desde que el dron está de verdad en el aire
                     if vuelo == "hovering" and self._vuelo_prueba:
