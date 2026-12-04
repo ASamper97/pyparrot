@@ -80,6 +80,7 @@ def crear_handler(ctl):
                 "/api/aterrizar": lambda: ctl.aterrizar(sel or None) if not p.get("todos") else ctl.aterrizar(None),
                 "/api/cortar_motores": lambda: ctl.cortar_motores(),
                 "/api/girar": lambda: ctl.girar(sel, p.get("grados", 90)),
+                "/api/calibrar": lambda: ctl.calibrar(sel),
                 "/api/etiqueta": lambda: ctl.poner_etiqueta(p.get("address", ""), p.get("etiqueta", "")),
             }
             accion = rutas.get(self.path)

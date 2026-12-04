@@ -124,6 +124,7 @@
       <button id="selNone">Ninguno</button>
       <div class="sep"></div>
       <button id="connect">Conectar</button>
+      <button id="calib" title="Con los drones en el suelo, sobre una superficie plana: les enseña qué es estar nivelado. Hazlo antes de volar si se desplazan solos.">Calibrar</button>
       <button id="takeoff" class="go">Despegar…</button>
       <button id="land">Aterrizar</button>
       <button id="turnL" title="Girar 90° a la izquierda">↺ 90°</button>
@@ -241,6 +242,7 @@ function render() {
   const anyFly = sd.some(d => ["takingoff", "hovering", "flying"].includes(d.vuelo));
   $("#connect").disabled = !sd.some(d => d.estado === "desconectado" || d.estado === "error");
   $("#takeoff").disabled = !anyConn;
+  $("#calib").disabled = !sd.some(d => d.estado === "conectado" && d.vuelo === "landed");
   $("#land").disabled = !anyConn;
   $("#turnL").disabled = $("#turnR").disabled = !anyFly;
   $("#disconnect").disabled = !sd.some(d => d.estado !== "desconectado");
@@ -322,6 +324,7 @@ $("#scan").onclick = () => api("/api/buscar", { segundos: 8 });
 $("#selAll").onclick = () => { state.drones.forEach(d => sel.add(d.address)); render(); };
 $("#selNone").onclick = () => { sel.clear(); render(); };
 $("#connect").onclick = () => api("/api/conectar", { drones: selected() });
+$("#calib").onclick = () => api("/api/calibrar", { drones: selected() });
 $("#disconnect").onclick = () => api("/api/desconectar", { drones: selected() });
 $("#land").onclick = () => api("/api/aterrizar", { drones: selected() });
 $("#turnL").onclick = () => api("/api/girar", { drones: selected(), grados: -90 });

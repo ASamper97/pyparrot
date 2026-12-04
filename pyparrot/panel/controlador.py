@@ -221,6 +221,12 @@ class Dron:
             self._ultimo_aterrizar = ahora
             self.mambo.land()
 
+    def _calibrar(self):
+        if self.vuelo() != "landed":
+            return
+        self.mambo.flat_trim()
+        self.c.log("ok", "%s: calibrado (flat trim)" % self.c.nombre(self.address))
+
     def _cortar_motores(self):
         self._aterrizar_hasta = 0.0
         self.mambo.emergency()
@@ -431,6 +437,17 @@ class Controlador:
                 d.encolar("cortar motores", d._cortar_motores, urgente=True)
                 n += 1
         self.log("error", "CORTE DE MOTORES en %d drones" % n)
+        return {"ok": True}
+
+    def calibrar(self, addresses):
+        """Flat trim: el dron toma como 'horizontal' su posición actual. Solo en tierra y en superficie plana."""
+        sel = [d for d in self._sel(addresses) if d.estado == "conectado" and d.vuelo() == "landed"]
+        for d in sel:
+            self.evento(d, "calibrar")
+            d.encolar("calibrar", d._calibrar)
+        if not sel:
+            return {"ok": False, "error": "Solo se pueden calibrar drones conectados y en tierra"}
+        self.log("info", "Calibración ordenada a %d drones" % len(sel))
         return {"ok": True}
 
     def girar(self, addresses, grados):

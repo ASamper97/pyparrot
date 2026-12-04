@@ -87,3 +87,14 @@ def test_cuenta_pestanas_abiertas(ctl):
     assert ctl.estado("b")["pestanas"] == 2
     time.sleep(3.5)
     assert ctl.estado("b")["pestanas"] == 1     # la pestaña "a" se cerró
+
+
+def test_calibrar_solo_en_tierra(ctl):
+    ctl.buscar(1)
+    assert esperar(lambda: len(ctl.drones) == 3)
+    addrs = list(ctl.drones)
+    assert ctl.calibrar(addrs)["ok"] is False          # aún no conectados
+    ctl.conectar(addrs)
+    assert esperar(lambda: todos(ctl, "vuelo", "landed"))
+    assert ctl.calibrar(addrs)["ok"] is True
+    assert esperar(lambda: any("calibrado" in l["texto"] for l in ctl.log_desde(0)))
