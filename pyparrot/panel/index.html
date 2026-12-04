@@ -83,7 +83,7 @@
   aside { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); display: flex; flex-direction: column; max-height: calc(100vh - 110px); position: sticky; top: 84px; }
   aside h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px; color: var(--muted); margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--line); }
   #log { overflow-y: auto; padding: 8px 14px; font-size: 12.5px; flex: 1; min-height: 200px; }
-  #log div { padding: 4px 0; border-bottom: 1px solid #ffffff08; }
+  #log div { padding: 4px 0; border-bottom: 1px solid #ffffff08; overflow-wrap: anywhere; }
   #log .t { color: var(--muted); font-family: Consolas, monospace; margin-right: 6px; }
   #log .ok { color: var(--ok); } #log .aviso { color: var(--warn); } #log .error { color: var(--bad); }
 
@@ -173,10 +173,17 @@ let online = true;
 let renaming = null;
 
 async function api(path, body) {
+  let res;
   try {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-    return await r.json();
-  } catch (e) { return { ok: false, error: "Sin conexión con el servidor" }; }
+    res = await r.json();
+    if (!r.ok && res.ok !== false) res = { ok: false, error: "error " + r.status };
+  } catch (e) { res = { ok: false, error: "Sin conexión con el servidor" }; }
+  // ninguna orden falla en silencio: si el servidor la rechaza, se ve en rojo en el registro
+  if (res && res.ok === false && path !== "/api/comprobar") {
+    addLog([{ id: 0, t: new Date().toTimeString().slice(0, 8), nivel: "error", texto: "Orden no realizada: " + (res.error || "error desconocido") }]);
+  }
+  return res;
 }
 
 function selected() { return [...sel].filter(a => state.drones.some(d => d.address === a)); }
