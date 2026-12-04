@@ -114,6 +114,14 @@ class Dron:
         ultimo_vuelo = None
         try:
             self.mambo = Mambo(self.address, use_wifi=False)
+
+            def aviso_enlace(evento, detalle):
+                self.c.evento(self, evento, detalle)
+                if evento == "enlace_perdido":
+                    self.c.log("aviso", "%s: se ha cortado el Bluetooth, reconectando..." % self.c.nombre(self.address))
+                elif evento == "reconectado":
+                    self.c.log("ok", "%s: Bluetooth reconectado (%s)" % (self.c.nombre(self.address), detalle))
+            self.mambo.drone_connection.on_event = aviso_enlace
             if not self.mambo.connect(num_retries=3):
                 motivo = getattr(self.mambo.drone_connection, "last_error", None) or "sin detalle"
                 self.estado = "error"
@@ -208,7 +216,7 @@ class Dron:
         tardo = time.monotonic() - t0
         if not ok:
             self.c.log("aviso", "%s: el dron no confirmó el despegue" % self.c.nombre(self.address))
-        if not ok or tardo > 0.4:
+        if not ok or tardo > 1.0:
             # el dron confirma en ~0,1 s; más tiempo significa paquetes perdidos y reintentos por Bluetooth
             self.c.evento(self, "despegue_lento", "confirmado=%s en %.2f s" % (ok, tardo))
 

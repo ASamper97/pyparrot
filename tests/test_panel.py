@@ -46,7 +46,9 @@ def test_buscar_conectar_vuelo_de_prueba(ctl):
     assert esperar(lambda: todos(ctl, "vuelo", "hovering"))
     assert esperar(lambda: todos(ctl, "vuelo", "landed"), timeout=10)   # aterrizan solos
     # el registro CSV tiene conexión, orden de despegue y cambios de estado de cada dron
-    texto = open(ctl.registro.ruta, encoding="utf-8-sig").read()
+    leer = lambda: open(ctl.registro.ruta, encoding="utf-8-sig").read()
+    esperar(lambda: "landing -> landed" in leer(), timeout=3)   # el hilo del dron lo anota un instante después
+    texto = leer()
     for palabra in ("busqueda", "conectado", "orden_despegue", "landed -> takingoff", "takingoff -> hovering",
                     "hovering -> landing", "landing -> landed", "fin_vuelo_prueba"):
         assert palabra in texto, palabra

@@ -92,6 +92,8 @@ class BLEConnection:
         self._connected = False
         self._closing = False
         self.last_error = None
+        # optional callback(event, detail) to report link drops / reconnections to the application
+        self.on_event = None
 
         # notifications received by the BLE loop, processed in smart_sleep
         self._notification_queue = queue.Queue()
@@ -230,10 +232,12 @@ class BLEConnection:
             return False
 
         self._close_client_quietly()
+        t0 = time.monotonic()
         for try_num in range(1, max(1, num_retries) + 1):
             try:
                 color_print("trying to re-connect to the minidrone at address %s" % self.address, "WARN")
                 self._connect()
+                self._emit("reconectado", "%.1f s, intento %d" % (time.monotonic() - t0, try_num))
                 return True
             except _BLE_ERRORS as e:
                 color_print("reconnect attempt %d failed: %s" % (try_num, e), "WARN")
@@ -383,11 +387,21 @@ class BLEConnection:
     def _ignore_notification(_sender, _data):
         pass
 
+    def _emit(self, event, detail=""):
+        cb = self.on_event
+        if cb is not None:
+            try:
+                cb(event, detail)
+            except Exception:
+                pass
+
     def _on_disconnect(self, client):
         # runs in the BLE loop thread; ignore callbacks from an old client after a reconnect
         if client is not self.drone_connection:
             return
         self._connected = False
+        if not self._closing:
+            self._emit("enlace_perdido")
         if not self._closing:
             color_print("BLE link to %s dropped" % self.address, "WARN")
 
@@ -562,7 +576,11 @@ class BLEConnection:
             self._safe_ble_write(characteristic=self.send_characteristics['SEND_WITH_ACK'], packet=packet)
             try_num += 1
             color_print("sleeping for a notification", 2)
-            self.smart_sleep(0.5)
+            # wait up to 0.5 s for the ack, but return as soon as it arrives
+            # (the original always slept the full 0.5 s, delaying every command, landing included)
+            deadline = time.monotonic() + 0.5
+            while not self.command_received['SEND_WITH_ACK'] and time.monotonic() < deadline:
+                self.smart_sleep(0.02)
 
         return self.command_received['SEND_WITH_ACK']
 

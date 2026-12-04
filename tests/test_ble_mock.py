@@ -248,3 +248,25 @@ def test_windows_uses_random_address_type(monkeypatch):
     assert m.connect(3)
     assert d.client.kwargs == {"winrt": {"address_type": "random"}}
     m.disconnect()
+
+
+def test_acked_command_returns_as_soon_as_ack_arrives():
+    add_drone("AA:00:00:00:00:08")
+    m = Mambo("AA:00:00:00:00:08")
+    assert m.connect(3)
+    t0 = time.monotonic()
+    assert m.takeoff() is True
+    assert time.monotonic() - t0 < 0.3      # the fake drone acks after 20 ms; before it always took 0.5 s
+    m.disconnect()
+
+
+def test_link_drop_and_reconnect_are_reported():
+    d = add_drone("AA:00:00:00:00:09")
+    m = Mambo("AA:00:00:00:00:09")
+    eventos = []
+    m.drone_connection.on_event = lambda ev, det: eventos.append(ev)
+    assert m.connect(3)
+    d.client.drop_link()
+    m.smart_sleep(0.4)
+    assert eventos[:2] == ["enlace_perdido", "reconectado"]
+    m.disconnect()
