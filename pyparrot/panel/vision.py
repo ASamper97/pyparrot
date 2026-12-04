@@ -35,7 +35,8 @@ def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM):
     """
     gris = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     esquinas, ids, _ = detector.detectMarkers(gris)
-    if ids is None:
+    # según la versión de OpenCV, "ninguna etiqueta" llega como None o como un array vacío
+    if ids is None or len(ids) == 0:
         return [], None
     alto, ancho = gris.shape[:2]
     cx0, cy0 = ancho / 2.0, alto / 2.0
@@ -272,7 +273,7 @@ class Camara:
                 self.alto, self.ancho = frame.shape[:2]
                 etiquetas, cm_por_px = detectar(frame, detector)
                 ahora = time.monotonic()
-                if cm_por_px:
+                if cm_por_px and math.isfinite(cm_por_px):
                     # escala suavizada (todas las etiquetas a la misma altura)
                     self.cm_por_px = cm_por_px if self.cm_por_px is None else 0.8 * self.cm_por_px + 0.2 * cm_por_px
                 for e in etiquetas:
