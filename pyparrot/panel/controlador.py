@@ -48,6 +48,7 @@ class Dron:
         self._aterrizar_hasta = 0.0
         self._ultimo_aterrizar = 0.0
         self._compensando = False      # si en la última vuelta se envió compensación
+        self._pcmd_tuple = None
         self._vuelo_prueba = None      # segundos en el aire pedidos para un vuelo de prueba
         self._aterrizar_en = 0.0       # momento en que el vuelo de prueba debe aterrizar
 
@@ -159,7 +160,7 @@ class Dron:
                     continue
 
                 self._servicio_aterrizaje()
-                self._servicio_compensacion()
+                self._servicio_mantener_enlace()
                 self.mambo.smart_sleep(0.1)
 
                 vuelo = self.vuelo()
@@ -255,7 +256,25 @@ class Dron:
         self.mambo.flat_trim()
         self.c.log("ok", "%s: calibrado (flat trim)" % self.c.nombre(self.address))
 
+    def _servicio_mantener_enlace(self):
+        """Cada 0,5 s, un PCMD 'sin pilotaje' (no mueve el dron) para que el Bluetooth no se corte por inactividad."""
+        ahora = time.monotonic()
+        if ahora - getattr(self, "_ultimo_keepalive", 0.0) < 0.5:
+            return
+        self._ultimo_keepalive = ahora
+        if self._pcmd_tuple is None:
+            self._pcmd_tuple = self.mambo.command_parser.get_command_tuple("minidrone", "Piloting", "PCMD")
+        try:
+            self.mambo.drone_connection.send_pcmd_idle(self._pcmd_tuple)
+        except Exception:
+            pass
+
     def _servicio_compensacion(self):
+        """
+        DESACTIVADO: mandar pilotaje manual (PCMD con flag 1) hace que el Mambo deje de usar su propia
+        estabilización por cámara, así que en vez de corregir el desplazamiento lo empeora.
+        Se deja el código por si sirve con otro tipo de dron; no se llama desde el bucle.
+        """
         """
         Mientras el dron está quieto en el aire, le manda un pequeño empuje fijo (como el 'trim' de un
         mando de radiocontrol) para contrarrestar su tendencia a desplazarse. Nunca durante el despegue,

@@ -102,10 +102,10 @@ def test_calibrar_solo_en_tierra(ctl):
     assert esperar(lambda: any("calibrado" in l["texto"] for l in ctl.log_desde(0)))
 
 
-def test_compensacion_se_envia_solo_en_el_aire(ctl):
+def test_mantener_enlace_no_mueve_el_dron(ctl):
     import threading
     activo = {"si": True}
-    def pagina():                       # simula la pestaña del panel abierta (si no, la vigilancia aterriza)
+    def pagina():
         while activo["si"]:
             ctl.estado("test")
             time.sleep(0.5)
@@ -115,20 +115,8 @@ def test_compensacion_se_envia_solo_en_el_aire(ctl):
     a = list(ctl.drones)[0]
     ctl.conectar([a])
     assert esperar(lambda: ctl.drones[a].vuelo() == "landed")
-    assert ctl.ajustar_compensacion(a, "adelante", delta=3)["comp"] == {"adelante": 3, "lateral": 0}
-    assert ctl.ajustar_compensacion(a, "lateral", valor=-99)["comp"]["lateral"] == -25      # limitado
-    ctl.ajustar_compensacion(a, "lateral", valor=-2)
-    time.sleep(1)
-    assert simulador.DRONES[a].pcmd == []                      # en tierra no se envía nada
-    ctl.despegar([a])
-    assert esperar(lambda: ctl.drones[a].vuelo() == "hovering")
-    time.sleep(1)
-    enviados = [x for x in simulador.DRONES[a].pcmd if x[0] == 1]
-    assert len(enviados) >= 5 and enviados[-1][1:3] == (-2, 3)   # roll=-2 (izq.), pitch=+3 (adelante)
-    ctl.aterrizar(None)
-    assert esperar(lambda: ctl.drones[a].vuelo() == "landed")
-    n = len(simulador.DRONES[a].pcmd)
-    time.sleep(1)
-    assert len(simulador.DRONES[a].pcmd) == n                  # ya no se envía al aterrizar
-    assert ctl.estado()["drones"][0]["comp"] == {"adelante": 3, "lateral": -2}
+    time.sleep(1.6)
+    pcmd = simulador.DRONES[a].pcmd
+    assert len(pcmd) >= 2                                   # ~2 por segundo
+    assert all(x == (0, 0, 0, 0, 0) for x in pcmd)          # flag 0 y todo a cero: no pilota
     activo["si"] = False

@@ -605,6 +605,20 @@ class BLEConnection:
 
         self._safe_ble_write(characteristic=self.send_characteristics['SEND_NO_ACK'], packet=packet)
 
+    def send_pcmd_idle(self, command_tuple):
+        """
+        PCMD with flag 0 and all axes at 0: 'no piloting input'. The drone keeps its own hover/position
+        hold. The official apps stream this continuously; sending it periodically keeps the BLE link busy
+        (keep-alive) without moving the drone.
+        """
+        self.characteristic_send_counter['SEND_NO_ACK'] = (self.characteristic_send_counter['SEND_NO_ACK'] + 1) % 256
+        packet = struct.pack("<BBBBHBbbbbI", self.data_types['DATA_NO_ACK'],
+                             self.characteristic_send_counter['SEND_NO_ACK'],
+                             command_tuple[0], command_tuple[1], command_tuple[2],
+                             0, 0, 0, 0, 0, 0)
+        return self._safe_ble_write(characteristic=self.send_characteristics['SEND_NO_ACK'], packet=packet,
+                                    max_reconnects=0)
+
     def send_pcmd_command(self, command_tuple, roll, pitch, yaw, vertical_movement, duration):
         """
         Send the PCMD command with the specified roll, pitch, and yaw

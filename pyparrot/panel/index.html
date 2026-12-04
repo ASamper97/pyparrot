@@ -254,7 +254,7 @@ function render() {
         '<span class="status ' + cls + '"><span class="dot" style="background:currentColor"></span>' + txt + "</span>" +
         '<div class="row">' + battery(d) + "</div>" +
         (d.error && d.estado === "error" ? '<div class="err">' + esc(d.error) + "</div>" : "") +
-        compHtml(d) +
+
         '<div class="actions">' + (connected
           ? '<button data-act="disconnect">Desconectar</button>'
           : '<button data-act="connect">Conectar</button>') + "</div></div>";
