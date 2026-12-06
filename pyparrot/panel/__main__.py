@@ -11,9 +11,12 @@ import argparse
 import json
 import os
 import signal
+import socket
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,6 +24,51 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pyparrot.panel.controlador import Controlador
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
+
+
+class Servidor(ThreadingHTTPServer):
+    daemon_threads = True
+    # En Windows, SO_REUSEADDR deja que DOS paneles escuchen en el mismo puerto y el navegador
+    # puede acabar hablando con uno colgado. Allí se pide el puerto en exclusiva.
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self):
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def estado_del_puerto(url):
+    """'libre' si no hay nadie, 'vivo' si ya hay un panel que responde, 'colgado' si acepta y no responde."""
+    try:
+        urllib.request.urlopen(url + "/", timeout=3).read(64)
+        return "vivo"
+    except urllib.error.HTTPError:
+        return "vivo"
+    except (socket.timeout, TimeoutError):
+        return "colgado"
+    except urllib.error.URLError as e:
+        if isinstance(e.reason, (socket.timeout, TimeoutError)):
+            return "colgado"
+        return "libre"
+    except OSError:
+        return "libre"
+
+
+def sin_modo_seleccion_en_consola():
+    """En Windows, un clic dentro de la ventana negra la pone en modo 'Seleccionar' y congela
+    cualquier print() hasta pulsar Esc. Se desactiva para que el panel nunca se quede parado."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)                      # STD_INPUT_HANDLE
+        modo = ctypes.c_uint32()
+        if k.GetConsoleMode(h, ctypes.byref(modo)):
+            k.SetConsoleMode(h, (modo.value & ~0x0040) | 0x0080)   # sin QUICK_EDIT, con EXTENDED_FLAGS
+    except Exception:
+        pass
 
 
 def crear_handler(ctl):
@@ -134,15 +182,35 @@ def main():
     ap.add_argument("--no-abrir", action="store_true", help="no abrir el navegador automáticamente")
     args = ap.parse_args()
 
+    sin_modo_seleccion_en_consola()
+    url = "http://127.0.0.1:%d" % args.puerto
+    hay = estado_del_puerto(url)
+    if hay == "vivo":
+        print("Ya hay un panel funcionando en %s: se abre en el navegador." % url)
+        print("(Si quieres reiniciarlo, cierra primero su ventana negra.)", flush=True)
+        if not args.no_abrir:
+            webbrowser.open(url)
+        return 0
+    if hay == "colgado":
+        print("Hay un panel anterior COLGADO ocupando %s." % url)
+        print("Ciérralo así: Ctrl+Mayús+Esc (Administrador de tareas), busca 'Python',")
+        print("selecciónalo y pulsa 'Finalizar tarea'. Luego vuelve a abrir 4_panel.bat.", flush=True)
+        return 1
+
     if args.simulado:
         from pyparrot.panel import simulador
         simulador.activar(5)
 
     ctl = Controlador(bateria_minima=args.bateria_minima, simulado=args.simulado,
                       archivo_etiquetas="drones_simulados.json" if args.simulado else "drones.json")
-    servidor = ThreadingHTTPServer(("127.0.0.1", args.puerto), crear_handler(ctl))
-    servidor.daemon_threads = True
-    url = "http://127.0.0.1:%d" % args.puerto
+    try:
+        servidor = Servidor(("127.0.0.1", args.puerto), crear_handler(ctl))
+    except OSError as e:
+        print("No se puede usar %s: %s" % (url, e))
+        print("Probablemente hay otro panel abierto. Cierra todas las ventanas negras del panel; si sigue,")
+        print("Ctrl+Mayús+Esc, busca 'Python' y pulsa 'Finalizar tarea'. Luego vuelve a abrir 4_panel.bat.", flush=True)
+        ctl.cerrar()
+        return 1
 
     print("=" * 60)
     print(" Panel del enjambre %s" % ("(SIMULADO)" if args.simulado else "(drones reales)"))
