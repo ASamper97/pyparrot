@@ -481,6 +481,19 @@ class Controlador:
             self.evento(None, "camara_detener")
         return {"ok": True}
 
+    def camara_foto(self):
+        if self.camara is None or not self.camara.activa:
+            return {"ok": False, "error": "Inicia la cámara antes de guardar una foto"}
+        carpeta = "registros_simulados" if self.simulado else "registros"
+        os.makedirs(carpeta, exist_ok=True)
+        ruta = os.path.join(carpeta, "foto_camara_%s.png" % time.strftime("%Y-%m-%d_%H-%M-%S"))
+        if not self.camara.guardar_foto(ruta):
+            return {"ok": False, "error": "Todavía no hay imagen de la cámara"}
+        n = len([e for e in self.camara.estado().get("etiquetas", []) if e.get("edad", 9) < 0.5])
+        self.log("ok", "Foto guardada (%d etiquetas visibles): %s" % (n, os.path.abspath(ruta)))
+        self.evento(None, "camara_foto", ruta)
+        return {"ok": True, "ruta": os.path.abspath(ruta)}
+
     def estado_camara(self):
         if self.camara is None:
             return {"activa": False}

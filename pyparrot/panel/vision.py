@@ -208,6 +208,7 @@ class Camara:
         self.fps = 0.0
         self.ancho = self.alto = 0
         self.cm_por_px = None
+        self._crudo = None                  # última imagen sin marcas, para "Guardar foto"
         self.etiquetas = {}                 # id -> dict con su última detección y 'visto' (monotonic)
 
     # ---------- control ----------
@@ -255,6 +256,13 @@ class Camara:
             return None
         return {"x": e["x"], "y": e["y"], "rumbo": e["rumbo"]}
 
+    def guardar_foto(self, ruta):
+        """Guarda la última imagen tal como llega de la cámara (PNG, sin compresión ni marcas)."""
+        crudo = self._crudo
+        if crudo is None:
+            return False
+        return bool(cv2.imwrite(ruta, crudo))
+
     # ---------- hilo ----------
     def _bucle(self):
         detector = _detector()
@@ -290,6 +298,7 @@ class Camara:
                         self.al_detectar(etiquetas)
                     except Exception:
                         pass
+                self._crudo = frame.copy()
                 dibujar(frame, etiquetas, self.nombres)
                 ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
                 if ok:

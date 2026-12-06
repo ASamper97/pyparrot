@@ -198,6 +198,7 @@
       <select id="camSel"><option value="">Elige una cámara…</option></select>
       <button id="camOn">Iniciar cámara</button>
       <button id="camOff">Detener</button>
+      <button id="camFoto" title="Guarda la imagen tal como llega de la cámara en la carpeta registros">Guardar foto</button>
     </div>
     <div class="vista">
       <div class="plano"><canvas id="mapa"></canvas></div>
@@ -371,6 +372,7 @@ function renderCam() {
   }
   $("#camOn").disabled = !!cam.activa;
   $("#camOff").disabled = !cam.activa;
+  $("#camFoto").disabled = !cam.activa;
   if (cam.activa && !camVideoOn) {
     $("#video").innerHTML = '<img alt="cámara" onerror="camVideoOn=false" src="/api/camara.mjpg?t=' + Date.now() + '">';
     camVideoOn = true;
@@ -458,6 +460,7 @@ $("#camBuscar").onclick = async () => {
 };
 $("#camOn").onclick = () => api("/api/camara/iniciar", { fuente: $("#camSel").value });
 $("#camOff").onclick = () => api("/api/camara/detener", {});
+$("#camFoto").onclick = () => api("/api/camara/foto", {});
 
 function addLog(entries) {
   const box = $("#log");

@@ -120,3 +120,16 @@ def test_mantener_enlace_no_mueve_el_dron(ctl):
     assert len(pcmd) >= 2                                   # ~2 por segundo
     assert all(x == (0, 0, 0, 0, 0) for x in pcmd)          # flag 0 y todo a cero: no pilota
     activo["si"] = False
+
+
+def test_guardar_foto_de_la_camara(ctl):
+    import os
+    import cv2
+    assert ctl.camara_foto()["ok"] is False                 # sin cámara no hay foto
+    assert ctl.camara_iniciar("sim")["ok"]
+    assert esperar(lambda: ctl.camara.activa and ctl.camara._crudo is not None)
+    r = ctl.camara_foto()
+    assert r["ok"] and os.path.exists(r["ruta"])
+    img = cv2.imread(r["ruta"])
+    assert img.shape[:2] == (ctl.camara.alto, ctl.camara.ancho)
+    ctl.camara_detener()

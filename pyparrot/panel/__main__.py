@@ -110,6 +110,7 @@ def crear_handler(ctl):
                 "/api/calibrar": lambda: ctl.calibrar(sel),
                 "/api/camara/iniciar": lambda: ctl.camara_iniciar(p.get("fuente")),
                 "/api/camara/detener": lambda: ctl.camara_detener(),
+                "/api/camara/foto": lambda: ctl.camara_foto(),
                 "/api/compensacion": lambda: ctl.ajustar_compensacion(p.get("address", ""), p.get("eje", ""),
                                                                     p.get("delta"), p.get("valor")),
                 "/api/etiqueta": lambda: ctl.poner_etiqueta(p.get("address", ""), p.get("etiqueta", "")),
