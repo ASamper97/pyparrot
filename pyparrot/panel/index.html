@@ -102,6 +102,12 @@
   .tag { font: 13px var(--estrecha); color: var(--apagado); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tag b { color: var(--texto); font-weight: 600; }
   .tag .rumbo { margin-left: 10px; color: var(--texto); }
+  .tag .desvio { display: block; font-size: 12px; color: var(--verde); }
+  .tag .desvio.pausa { color: var(--ambar); }
+  #holdBtn.on { background: var(--verde); border-color: var(--verde); color: #fff; font-weight: 600; }
+  #holdBtn.on:hover:not(:disabled) { background: #0b8743; color: #fff; }
+  .modal .hold { border: 1px solid #b7dfc6; background: #edf8f1; color: #0b5d31; padding: 8px 12px; margin: 8px 0; }
+  .modal .hold b { color: #7a4a00; }
   .tag .rumbo i { display: inline-block; font-style: normal; margin-right: 3px; }
   .tag.off b { color: var(--ambar); }
   .card .actions button { width: 100%; padding: 4px 4px; font-size: 12.5px; }
@@ -199,6 +205,11 @@
       <button id="camOn">Iniciar cámara</button>
       <button id="camOff">Detener</button>
       <button id="camFoto" title="Guarda la imagen tal como llega de la cámara en la carpeta registros">Guardar foto</button>
+      <div class="sep"></div>
+      <button id="holdBtn" title="Con la cámara, el panel corrige la deriva de cada dron y lo mantiene en su sitio">Mantener posición: no</button>
+      <select id="holdFuerza" title="Cuánto corrige: «Suave» si oscila, «Fuerte» si no llega a frenar la deriva">
+        <option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.4">Fuerte</option>
+      </select>
     </div>
     <div class="vista">
       <div class="plano"><canvas id="mapa"></canvas></div>
@@ -211,6 +222,7 @@
           <i style="background:var(--verde)"></i>En el aire<br>
           <i style="background:var(--ambar)"></i>Despegando o aterrizando<br>
           <i style="border:1px solid var(--apagado)"></i>Etiqueta sin dron asociado<br>
+          <i style="border:2px solid #1f6fd1;border-radius:50%"></i>Su sitio, con «Mantener posición»<br>
           La flecha apunta hacia donde mira el dron. «Dron N» lleva la etiqueta N.
         </div>
       </div>
@@ -224,6 +236,7 @@
     <div class="sub" id="mSub"></div>
     <div class="list" id="mList"></div>
     <div class="problems" id="mProblems" style="display:none"></div>
+    <div class="hold" id="mHold" style="display:none"></div>
     <div class="box">
       <label><input type="radio" name="mode" value="test" checked>
         <span>Vuelo de prueba: se mantienen <input type="number" id="mSecs" value="5" min="1" max="60"> s y aterrizan solos</span></label>
@@ -232,7 +245,7 @@
     <div class="box" id="mChecks">
       <label><input type="checkbox"> <span>Interior con al menos 3×3 m despejados y nadie cerca</span></label>
       <label><input type="checkbox"> <span>Suelo con dibujo y buena luz (el Mambo se guía con la cámara de abajo)</span></label>
-      <label><input type="checkbox"> <span>Unos 2 m entre drones y protectores de hélices puestos</span></label>
+      <label><input type="checkbox"> <span>Al menos 80 cm (dos baldosas) entre drones</span></label>
       <label><input type="checkbox"> <span>Sé que la barra espaciadora aterriza todos</span></label>
     </div>
     <div class="buttons">
@@ -305,7 +318,16 @@ function tagHtml(d) {
   const n = (v) => String(Math.round(v) || 0).replace("-", "−");
   return '<div class="tag" title="Etiqueta ' + d.etiqueta + '">x <b>' + n(d.pos.x) + '</b>  y <b>' + n(d.pos.y) +
          '</b><span class="rumbo" title="Hacia dónde mira"><i style="transform:rotate(' + d.pos.rumbo.toFixed(0) + 'deg)">↑</i>' +
-         d.pos.rumbo.toFixed(0) + '°</span></div>';
+         d.pos.rumbo.toFixed(0) + '°</span>' + desvioHtml(d) + '</div>';
+}
+
+function desvioHtml(d) {
+  const h = d.sujecion;
+  if (!h) return "";
+  if (h.estado === "corrigiendo" && h.desvio != null) return '<span class="desvio" title="«Mantener posición» corrigiendo">A ' + Math.round(h.desvio) + " cm de su sitio</span>";
+  if (h.estado === "sin etiqueta") return '<span class="desvio pausa" title="La cámara no ve su etiqueta: no corrige; si sigue así 3 s, aterriza">No la ve: no corrige</span>';
+  if (h.estado === "esperando") return '<span class="desvio">Despega y se queda</span>';
+  return "";
 }
 
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
@@ -373,6 +395,11 @@ function renderCam() {
   $("#camOn").disabled = !!cam.activa;
   $("#camOff").disabled = !cam.activa;
   $("#camFoto").disabled = !cam.activa;
+  const hold = state.sujecion || { activa: false, fuerza: 1 };
+  $("#holdBtn").disabled = !cam.activa && !hold.activa;
+  $("#holdBtn").textContent = "Mantener posición: " + (hold.activa ? "sí" : "no");
+  $("#holdBtn").classList.toggle("on", !!hold.activa);
+  if (document.activeElement !== $("#holdFuerza")) $("#holdFuerza").value = String(hold.fuerza);
   if (cam.activa && !camVideoOn) {
     $("#video").innerHTML = '<img alt="cámara" onerror="camVideoOn=false" src="/api/camara.mjpg?t=' + Date.now() + '">';
     camVideoOn = true;
@@ -424,6 +451,16 @@ function dibujarMapa(cam) {
   const porEtiqueta = {};
   for (const d of state.drones || []) if (d.etiqueta != null) porEtiqueta[d.etiqueta] = d;
   g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip();
+  // su sitio (cruz azul) y una línea hasta donde está
+  for (const d of state.drones || []) {
+    const h = d.sujecion;
+    if (!h || !h.objetivo) continue;
+    const tx = cx + h.objetivo[0] * k, ty = cy - h.objetivo[1] * k;
+    g.strokeStyle = "#1f6fd1"; g.lineWidth = 2;
+    g.beginPath(); g.moveTo(tx - 8, ty); g.lineTo(tx + 8, ty); g.moveTo(tx, ty - 8); g.lineTo(tx, ty + 8); g.stroke();
+    g.beginPath(); g.arc(tx, ty, 10 * Math.max(1, k * 5 / 10), 0, 2 * Math.PI); g.lineWidth = 1; g.stroke();
+    if (d.pos) { g.setLineDash([3, 3]); g.beginPath(); g.moveTo(tx, ty); g.lineTo(cx + d.pos.x * k, cy - d.pos.y * k); g.stroke(); g.setLineDash([]); }
+  }
   g.font = "600 13px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
   for (const e of cam.etiquetas || []) {
     const d = porEtiqueta[e.id];
@@ -461,6 +498,8 @@ $("#camBuscar").onclick = async () => {
 $("#camOn").onclick = () => api("/api/camara/iniciar", { fuente: $("#camSel").value });
 $("#camOff").onclick = () => api("/api/camara/detener", {});
 $("#camFoto").onclick = () => api("/api/camara/foto", {});
+$("#holdBtn").onclick = () => api("/api/sujecion", { activa: !(state.sujecion && state.sujecion.activa), fuerza: parseFloat($("#holdFuerza").value) });
+$("#holdFuerza").onchange = () => api("/api/sujecion", { fuerza: parseFloat($("#holdFuerza").value) });
 
 function addLog(entries) {
   const box = $("#log");
@@ -572,6 +611,11 @@ $("#takeoff").onclick = async () => {
   $("#mList").textContent = sd.map(d => droneName(d) + (d.bateria != null ? " (" + d.bateria + "%)" : "")).join(" · ");
   const r = await api("/api/comprobar", { drones: s });
   const probs = r.problemas || (r.ok ? [] : [r.error]);
+  const hold = state.sujecion && state.sujecion.activa;
+  const sinVer = sd.filter(d => !d.pos).map(droneName);
+  $("#mHold").style.display = hold ? "block" : "none";
+  $("#mHold").innerHTML = hold ? "Mantener posición activado: cada dron se quedará donde está ahora en el suelo." +
+    (sinVer.length ? "<br><b>La cámara no ve: " + sinVer.map(esc).join(", ") + ".</b> Despegará sin corrección hasta que la vea." : "") : "";
   $("#mProblems").style.display = probs.length ? "block" : "none";
   $("#mProblems").innerHTML = probs.length ? "<b>No se puede despegar:</b><br>" + probs.map(esc).join("<br>") : "";
   checks().forEach(c => c.checked = false);

@@ -9,6 +9,7 @@ Visión (fase 3, parte 1): una cámara cenital ve las etiquetas ArUco de los dro
 
 Aún no corrige la deformación de la lente (eso es la parte 2: calibración con el tablero).
 """
+import collections
 import math
 import sys
 import threading
@@ -59,10 +60,13 @@ def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM, ids_validos=IDS_VALIDOS)
     cm_por_px = lado_cm / float(np.median(lados))
     etiquetas = []
     for mid, centro, rumbo, lado, p in crudas:
+        # cada etiqueta con su propia escala: un dron en el aire está más cerca de la cámara y se ve
+        # más grande; medirlo con su tamaño da su posición real aunque los demás estén en el suelo
+        escala = lado_cm / lado
         etiquetas.append({
             "id": mid,
-            "x": round(float(centro[0] - cx0) * cm_por_px, 1),
-            "y": round(float(cy0 - centro[1]) * cm_por_px, 1),
+            "x": round(float(centro[0] - cx0) * escala, 1),
+            "y": round(float(cy0 - centro[1]) * escala, 1),
             "rumbo": round(float(rumbo), 1),
             "px": float(centro[0]), "py": float(centro[1]),
             "lado_px": round(lado, 1),
@@ -94,10 +98,19 @@ def dibujar(frame, etiquetas, nombres=None):
 
 class FuenteSimulada:
     """
-    Cámara simulada: suelo con motas y una etiqueta por dron simulado. Mientras el dron simulado
-    está en el aire, su etiqueta se va desplazando hacia atrás, como los Mambo reales.
+    Cámara simulada: suelo con motas y una etiqueta por dron simulado, con una física sencilla:
+    - Con el Mambo pilotándose solo (sin órdenes de inclinación), deriva hacia atrás a ~20 cm/s,
+      como los Mambo reales sobre vuestro suelo.
+    - Con órdenes de inclinación (PCMD con flag 1), acelera según roll/pitch, con rozamiento y con
+      un pequeño empuje constante hacia atrás (el mismo defecto, visto como aceleración).
+    - La imagen llega con un retraso, como la de un móvil por wifi.
     """
     PX_POR_CM = 8.0
+    DERIVA_CM_S = 20.0          # deriva hacia atrás con el Mambo pilotándose solo
+    ACEL_POR_PCT = 2.6          # cm/s² por cada % de inclinación ordenada
+    ROZAMIENTO = 0.8            # 1/s
+    EMPUJE_ATRAS = 20.0         # cm/s² hacia atrás (con inclinación 0 iría a 25 cm/s)
+    RETRASO_S = 0.15            # retraso de la imagen
 
     def __init__(self, ancho=1280, alto=720):
         self.ancho, self.alto = ancho, alto
@@ -109,29 +122,65 @@ class FuenteSimulada:
             cv2.circle(fondo, (x, y), int(rng.integers(1, 4)), (g, g, g), -1)
         self.fondo = fondo
         self.dic = cv2.aruco.getPredefinedDictionary(DICCIONARIO)
-        # posiciones iniciales en cm (x, y) y rumbo: en fila, mirando hacia arriba
-        self.drones = {i: [(-60 + 30 * (i - 1)), 0.0, 0.0] for i in range(1, 6)}
+        # por dron: x, y (cm), rumbo (grados), vx, vy (cm/s). En fila, mirando hacia arriba.
+        self.drones = {i: [(-60 + 30 * (i - 1)), 0.0, 0.0, 0.0, 0.0] for i in range(1, 6)}
         self.t = time.monotonic()
+        self._historia = collections.deque(maxlen=60)    # (t, {num: (x, y, rumbo)}) para el retraso
 
-    def _volando(self, numero):
+    @staticmethod
+    def _sim(numero):
         try:
             from pyparrot.panel import simulador
             lista = list(simulador.DRONES.values())
-            return numero <= len(lista) and lista[numero - 1].state in (1, 2, 3, 4)
+            return lista[numero - 1] if numero <= len(lista) else None
         except Exception:
-            return False
+            return None
+
+    def _volando(self, numero):
+        sd = self._sim(numero)
+        return sd is not None and sd.state in (1, 2, 3, 4)
+
+    def _mover(self, num, d, dt, ahora):
+        while len(d) < 5:
+            d.append(0.0)
+        if not self._volando(num):
+            d[3] = d[4] = 0.0
+            return
+        r = math.radians(d[2])
+        fx, fy = math.sin(r), math.cos(r)            # delante
+        rx, ry = math.cos(r), -math.sin(r)           # derecha
+        sd = self._sim(num)
+        pc = getattr(sd, "ultimo_pcmd", None)
+        if pc is not None and ahora - pc[0] < 0.35 and pc[1] == 1:
+            _, _, roll, pitch = pc
+            ax = self.ACEL_POR_PCT * (pitch * fx + roll * rx) - self.EMPUJE_ATRAS * fx - self.ROZAMIENTO * d[3]
+            ay = self.ACEL_POR_PCT * (pitch * fy + roll * ry) - self.EMPUJE_ATRAS * fy - self.ROZAMIENTO * d[4]
+            d[3] += ax * dt
+            d[4] += ay * dt
+        else:
+            # el Mambo se pilota solo: tiende a ir hacia atrás a velocidad constante
+            k = min(1.0, 2.0 * dt)
+            d[3] += (-self.DERIVA_CM_S * fx - d[3]) * k
+            d[4] += (-self.DERIVA_CM_S * fy - d[4]) * k
+        d[0] += d[3] * dt
+        d[1] += d[4] * dt
 
     def leer(self):
         ahora = time.monotonic()
-        dt, self.t = ahora - self.t, ahora
-        frame = self.fondo.copy()
+        dt, self.t = min(0.2, ahora - self.t), ahora
         for num, d in self.drones.items():
-            if self._volando(num):
-                r = math.radians(d[2])
-                v = 8.0 * dt                            # 8 cm/s hacia atrás
-                d[0] -= v * math.sin(r)
-                d[1] -= v * math.cos(r)
-            self._pintar(frame, num, d)
+            self._mover(num, d, dt, ahora)
+        self._historia.append((ahora, {n: (d[0], d[1], d[2]) for n, d in self.drones.items()}))
+        # se pinta lo que había hace RETRASO_S segundos
+        vista = self._historia[0][1]
+        for t, pos in self._historia:
+            if t <= ahora - self.RETRASO_S:
+                vista = pos
+            else:
+                break
+        frame = self.fondo.copy()
+        for num, pos in vista.items():
+            self._pintar(frame, num, pos)
         time.sleep(1 / 20.0)
         return True, frame
 
@@ -249,6 +298,13 @@ class Camara:
                            "edad": round(ahora - e["visto"], 2)}
                           for e in sorted(self.etiquetas.values(), key=lambda e: e["id"])],
         }
+
+    def lectura(self, numero):
+        """Última detección de una etiqueta con su marca de tiempo ('visto', monotonic), o None."""
+        e = self.etiquetas.get(numero)
+        if e is None:
+            return None
+        return {"x": e["x"], "y": e["y"], "rumbo": e["rumbo"], "visto": e["visto"]}
 
     def posicion(self, numero, max_edad=0.5):
         e = self.etiquetas.get(numero)

@@ -23,6 +23,7 @@ import time
 import pyparrot.networking.bleConnection as blec
 from pyparrot.panel.registro import Registro
 from pyparrot.Minidrone import Mambo
+from pyparrot.panel.sujecion import ControlPosicion
 
 FLYING = ("takingoff", "hovering", "flying")
 ESTADOS_ES = {"landed": "en tierra", "takingoff": "despegando", "hovering": "en el aire", "flying": "volando",
@@ -52,6 +53,13 @@ class Dron:
         self._pcmd_tuple = None
         self._vuelo_prueba = None      # segundos en el aire pedidos para un vuelo de prueba
         self._aterrizar_en = 0.0       # momento en que el vuelo de prueba debe aterrizar
+        # mantener posición con la cámara
+        self.control = None            # ControlPosicion mientras se corrige
+        self.objetivo_despegue = None  # (x, y) donde estaba al ordenar el despegue
+        self._mando = None             # (roll, pitch, momento) que debe enviar el hilo del dron
+        self._pilotando = False        # si el hilo está enviando inclinaciones (PCMD flag 1)
+        self._sin_etiqueta_desde = None
+        self.sujecion_estado = None    # texto para la página: corrigiendo / sin etiqueta / esperando
 
     # ---------------- estado ----------------
     def vuelo(self):
@@ -79,7 +87,17 @@ class Dron:
             "error": self.error,
             "etiqueta": self.c.numero_etiqueta(self.address),
             "pos": self.c.posicion_dron(self.address),
+            "sujecion": self.foto_sujecion(),
         }
+
+    def foto_sujecion(self):
+        c = self.control
+        if not self.c.sujecion["activa"] or self.sujecion_estado is None:
+            return None
+        return {"estado": self.sujecion_estado,
+                "objetivo": list(c.objetivo) if c else None,
+                "desvio": round(c.desvio, 1) if c and c.desvio is not None else None,
+                "mando": list(c.salida) if c else None}
 
     # ---------------- órdenes ----------------
     def encolar(self, nombre, funcion, urgente=False):
@@ -162,8 +180,9 @@ class Dron:
                     continue
 
                 self._servicio_aterrizaje()
+                self._servicio_sujecion()
                 self._servicio_mantener_enlace()
-                self.mambo.smart_sleep(0.1)
+                self.mambo.smart_sleep(0.05 if self._pilotando else 0.1)
 
                 vuelo = self.vuelo()
                 if vuelo != ultimo_vuelo:
@@ -265,18 +284,43 @@ class Dron:
         self.mambo.flat_trim()
         self.c.log("ok", "%s: calibrado (flat trim)" % self.c.nombre(self.address))
 
+    def _tupla_pcmd(self):
+        if self._pcmd_tuple is None:
+            self._pcmd_tuple = self.mambo.command_parser.get_command_tuple("minidrone", "Piloting", "PCMD")
+        return self._pcmd_tuple
+
     def _servicio_mantener_enlace(self):
         """Cada 0,5 s, un PCMD 'sin pilotaje' (no mueve el dron) para que el Bluetooth no se corte por inactividad."""
         ahora = time.monotonic()
         if ahora - getattr(self, "_ultimo_keepalive", 0.0) < 0.5:
             return
         self._ultimo_keepalive = ahora
-        if self._pcmd_tuple is None:
-            self._pcmd_tuple = self.mambo.command_parser.get_command_tuple("minidrone", "Piloting", "PCMD")
         try:
-            self.mambo.drone_connection.send_pcmd_idle(self._pcmd_tuple)
+            self.mambo.drone_connection.send_pcmd_idle(self._tupla_pcmd())
         except Exception:
             pass
+
+    def _servicio_sujecion(self):
+        """
+        Envía la inclinación que calcula el control de posición (unas 20 veces por segundo).
+        Solo con el dron en el aire, sin orden de aterrizar y con un mando reciente (< 0,3 s):
+        si la cámara deja de dar posiciones, se deja de pilotar y el Mambo vuelve a pilotarse solo.
+        """
+        m = self._mando
+        ahora = time.monotonic()
+        activo = (m is not None and ahora - m[2] < 0.3 and self.vuelo() in ("hovering", "flying")
+                  and ahora > self._aterrizar_hasta)
+        if activo:
+            self.mambo.fly_direct(roll=m[0], pitch=m[1], yaw=0, vertical_movement=0)
+            self._pilotando = True
+            self._ultimo_keepalive = ahora
+        elif self._pilotando:
+            # deja de pilotar: un PCMD 'sin pilotaje' devuelve el control al propio Mambo
+            self._pilotando = False
+            try:
+                self.mambo.drone_connection.send_pcmd_idle(self._tupla_pcmd())
+            except Exception:
+                pass
 
     def _servicio_compensacion(self):
         """
@@ -331,7 +375,9 @@ class Controlador:
         self.registro = Registro("registros_simulados" if simulado else "registros")
         self.camara = None                  # se crea al iniciar la cámara (requiere OpenCV)
         self._ultimo_registro_pos = 0.0
+        self.sujecion = {"activa": False, "fuerza": 1.0}
         threading.Thread(target=self._vigilancia, name="vigilancia", daemon=True).start()
+        threading.Thread(target=self._bucle_sujecion, name="sujecion", daemon=True).start()
         self.log("info", "Panel iniciado en modo %s" % ("SIMULADO" if simulado else "REAL (Bluetooth)"))
 
     # ---------------- utilidades ----------------
@@ -517,6 +563,7 @@ class Controlador:
             "simulado": self.simulado,
             "buscando": self.buscando,
             "bateria_minima": self.bateria_minima,
+            "sujecion": dict(self.sujecion),
             "drones": [d.foto() for d in self.drones.values()],
         }
 
@@ -632,6 +679,14 @@ class Controlador:
                 self.log("error", "No se despega: %s" % p)
             return {"ok": False, "error": "; ".join(problemas)}
         sel = self._sel(addresses)
+        # con "mantener posición", el sitio de cada dron es donde está ahora en el suelo
+        for d in sel:
+            d.control = None
+            d.objetivo_despegue = None
+            if self.sujecion["activa"]:
+                p = self.posicion_dron(d.address)
+                if p is not None:
+                    d.objetivo_despegue = (p["x"], p["y"])
         self.evento(None, "orden_despegue", "%d drones%s" % (len(sel), ", vuelo de prueba %s s" % segundos if segundos else ""))
         for d in sel:
             self.evento(d, "orden_despegue")
@@ -700,6 +755,123 @@ class Controlador:
             d.encolar("girar", lambda d=d: d._girar(grados))
         self.log("info", "Giro de %d° ordenado a %d drones en vuelo" % (grados, len(sel)))
         return {"ok": True}
+
+    # ---------------- mantener posición con la cámara (fase 3, parte 3) ----------------
+    SUJECION_HZ = 20
+    SUJECION_MAX_EDAD = 0.5      # s: una posición más vieja no sirve para corregir
+    SUJECION_PERDIDA_ATERRIZA = 3.0   # s sin ver la etiqueta en el aire -> aterriza
+    SUJECION_MAX_DESVIO = 50.0   # cm lejos de su sitio -> aterriza (algo va mal)
+    FUERZAS = {0.6: "suave", 1.0: "normal", 1.4: "fuerte"}
+
+    def poner_sujecion(self, activa=None, fuerza=None):
+        if fuerza is not None:
+            fuerza = float(fuerza)
+            if fuerza not in self.FUERZAS:
+                return {"ok": False, "error": "Fuerza no válida"}
+            self.sujecion["fuerza"] = fuerza
+            for d in list(self.drones.values()):
+                if d.control is not None:
+                    d.control.fuerza = fuerza
+        if activa is not None:
+            activa = bool(activa)
+            if activa and (self.camara is None or not self.camara.activa):
+                return {"ok": False, "error": "Inicia la cámara antes de activar «Mantener posición»"}
+            if activa != self.sujecion["activa"]:
+                self.sujecion["activa"] = activa
+                for d in list(self.drones.values()):
+                    d.control = None
+                    d._mando = None
+                    d.sujecion_estado = None
+                    d._sin_etiqueta_desde = None
+                    if d.en_vuelo():
+                        d.objetivo_despegue = None     # en el aire: su sitio es donde está ahora
+                if activa:
+                    self.log("ok", "Mantener posición ACTIVADO (fuerza %s): cada dron en el aire se queda donde "
+                                   "está, y los que despeguen, donde estaban en el suelo" % self.FUERZAS[self.sujecion["fuerza"]])
+                else:
+                    self.log("info", "Mantener posición desactivado: los Mambo vuelven a pilotarse solos")
+        self.evento(None, "sujecion", "activa=%s fuerza=%s" % (self.sujecion["activa"], self.sujecion["fuerza"]))
+        return {"ok": True, "sujecion": dict(self.sujecion)}
+
+    def _bucle_sujecion(self):
+        periodo = 1.0 / self.SUJECION_HZ
+        ultimo_reg = {}
+        while True:
+            time.sleep(periodo)
+            try:
+                self._paso_sujecion(ultimo_reg)
+            except Exception as e:
+                # como la vigilancia: no puede morir; si falla, se deja de corregir y se avisa
+                for d in list(self.drones.values()):
+                    d._mando = None
+                self.log("error", "Error en «Mantener posición» (deja de corregir): %s" % e)
+                time.sleep(1)
+
+    def _paso_sujecion(self, ultimo_reg):
+        ahora = time.monotonic()
+        cam = self.camara
+        activa = self.sujecion["activa"] and cam is not None and cam.activa
+        if self.sujecion["activa"] and not activa:
+            self.sujecion["activa"] = False
+            self.log("aviso", "La cámara se ha detenido: «Mantener posición» desactivado")
+        for d in list(self.drones.values()):
+            if not activa or d.estado != "conectado":
+                d._mando = None
+                continue
+            nombre = self.nombre(d.address)
+            v = d.vuelo()
+            if v not in ("hovering", "flying") or ahora <= d._aterrizar_hasta:
+                d._mando = None
+                if v in ("landed", "landing", "emergency"):
+                    d.control = None
+                    d._sin_etiqueta_desde = None
+                d.sujecion_estado = "esperando" if v in ("takingoff",) else None
+                continue
+            n = self.numero_etiqueta(d.address)
+            lec = cam.lectura(n) if n is not None else None
+            if lec is None or ahora - lec["visto"] > self.SUJECION_MAX_EDAD:
+                d._mando = None
+                d.sujecion_estado = "sin etiqueta"
+                if d._sin_etiqueta_desde is None:
+                    d._sin_etiqueta_desde = ahora
+                    self.evento(d, "sujecion_sin_etiqueta")
+                    if d.control is not None:
+                        self.log("aviso", "%s: la cámara no ve su etiqueta, deja de corregir" % nombre)
+                elif d.control is not None and ahora - d._sin_etiqueta_desde > self.SUJECION_PERDIDA_ATERRIZA:
+                    self.log("error", "%s: %.0f s sin ver su etiqueta: aterrizando" % (nombre, self.SUJECION_PERDIDA_ATERRIZA))
+                    self.evento(d, "sujecion_aterriza", "sin etiqueta")
+                    d.control = None
+                    d.encolar("aterrizar", d._aterrizar, urgente=True)
+                continue
+            if d._sin_etiqueta_desde is not None and d.control is not None:
+                self.log("ok", "%s: vuelve a ver su etiqueta, sigue corrigiendo" % nombre)
+            d._sin_etiqueta_desde = None
+            if d.control is None:
+                objetivo = d.objetivo_despegue or (lec["x"], lec["y"])
+                d.control = ControlPosicion(objetivo, self.sujecion["fuerza"])
+                self.log("info", "%s: su sitio es x %d, y %d cm" % (nombre, round(objetivo[0]), round(objetivo[1])))
+                self.evento(d, "sujecion_objetivo", "x=%.1f y=%.1f" % objetivo)
+            c = d.control
+            if lec["visto"] != c.ultimo_visto:
+                c.ultimo_visto = lec["visto"]
+                c.paso(lec["x"], lec["y"], lec["rumbo"], lec["visto"])
+            if c.desvio is not None and c.desvio > self.SUJECION_MAX_DESVIO:
+                self.log("error", "%s: se ha alejado %.0f cm de su sitio: aterrizando" % (nombre, c.desvio))
+                self.evento(d, "sujecion_aterriza", "desvio %.1f cm" % c.desvio)
+                d._mando = None
+                d.control = None
+                d.sujecion_estado = None
+                d.encolar("aterrizar", d._aterrizar, urgente=True)
+                continue
+            d._mando = (c.salida[0], c.salida[1], ahora)
+            d.sujecion_estado = "corrigiendo"
+            # para ajustar en vuelos reales: cada 0,25 s una fila en el CSV
+            if ahora - ultimo_reg.get(d.address, 0) >= 0.25:
+                ultimo_reg[d.address] = ahora
+                self.registro.evento(nombre, d.address, "sujecion",
+                                     "x=%.1f y=%.1f rumbo=%.0f obj=%.1f,%.1f desvio=%.1f vx=%.1f vy=%.1f roll=%d pitch=%d"
+                                     % (lec["x"], lec["y"], lec["rumbo"], c.objetivo[0], c.objetivo[1], c.desvio,
+                                        c.vel[0], c.vel[1], c.salida[0], c.salida[1]), d.bateria(), v)
 
     # ---------------- vigilancia ----------------
     def _vigilancia(self):

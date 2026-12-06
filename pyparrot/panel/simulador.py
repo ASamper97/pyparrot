@@ -62,6 +62,7 @@ class SimDrone:
         self.seq = 0
         self.last_drain = time.monotonic()
         self.pcmd = []
+        self.ultimo_pcmd = None        # (momento, flag, roll, pitch) del último PCMD recibido
 
 
 DRONES = {}
@@ -142,7 +143,9 @@ class SimClient:
         loop = asyncio.get_running_loop()
         if uuid.startswith("9a66fa0a") and len(data) >= 13:
             # PCMD: flag, roll, pitch, yaw, vertical
-            self.drone.pcmd.append(struct.unpack("<Bbbbb", bytes(data[6:11])))
+            flag, roll, pitch, yaw, gaz = struct.unpack("<Bbbbb", bytes(data[6:11]))
+            self.drone.pcmd.append((flag, roll, pitch, yaw, gaz))
+            self.drone.ultimo_pcmd = (time.monotonic(), flag, roll, pitch)
         if uuid.startswith("9a66fa0b") and len(data) >= 6:
             seq = data[1]
             cmd = (data[2], data[3], struct.unpack("<H", data[4:6])[0])

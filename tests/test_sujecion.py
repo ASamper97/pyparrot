@@ -1,0 +1,158 @@
+"""
+Pruebas de «Mantener posición» (fase 3, parte 3), sin hardware: drones simulados por Bluetooth y
+cámara simulada con física (deriva hacia atrás, respuesta a la inclinación y retraso de imagen).
+"""
+import math
+import threading
+import time
+
+import pytest
+
+import pyparrot.networking.bleConnection as blec
+from pyparrot.panel import simulador
+from pyparrot.panel.controlador import Controlador
+from pyparrot.panel.sujecion import ControlPosicion
+
+
+# ---------------- el cálculo ----------------
+def test_corrige_hacia_su_sitio_mire_donde_mire():
+    # dron mirando a la derecha (90°) y su sitio a su derecha en el plano (x+): debe ir hacia delante
+    c = ControlPosicion((10, 0))
+    roll, pitch = c.paso(0, 0, 90, 0.0)
+    assert pitch > 0 and abs(roll) <= 1
+    # mismo dron, su sitio arriba en el plano (y+): eso es a su izquierda -> roll negativo
+    c = ControlPosicion((0, 10))
+    roll, pitch = c.paso(0, 0, 90, 0.0)
+    assert roll < 0 and abs(pitch) <= 1
+    # mirando hacia abajo (180°) y su sitio arriba: está detrás -> pitch negativo
+    c = ControlPosicion((0, 10))
+    roll, pitch = c.paso(0, 0, 180, 0.0)
+    assert pitch < 0 and abs(roll) <= 1
+
+
+def test_limita_la_inclinacion():
+    c = ControlPosicion((500, 0))
+    roll, pitch = c.paso(0, 0, 0, 0.0)
+    assert math.hypot(roll, pitch) <= ControlPosicion.MAX_INCLINACION + 1
+
+
+def test_frena_si_ya_va_hacia_su_sitio():
+    c = ControlPosicion((0, 0))
+    c.paso(0, -20, 0, 0.0)
+    _, p1 = c.paso(0, -20, 0, 0.1)           # quieto a 20 cm
+    c2 = ControlPosicion((0, 0))
+    c2.paso(0, -24, 0, 0.0)
+    _, p2 = c2.paso(0, -20, 0, 0.1)          # a 20 cm pero acercándose a 40 cm/s
+    assert p2 < p1
+
+
+# ---------------- con el panel ----------------
+@pytest.fixture
+def ctl(monkeypatch, tmp_path):
+    pytest.importorskip("cv2")
+    monkeypatch.setattr(blec, "BleakScanner", simulador.SimScanner)
+    monkeypatch.setattr(blec, "BleakClient", simulador.SimClient)
+    simulador.crear_drones(2)
+    monkeypatch.chdir(tmp_path)
+    c = Controlador(archivo_etiquetas=str(tmp_path / "d.json"), simulado=True)
+    # una «página» que pregunta el estado como el navegador; si no, la vigilancia aterriza a todos
+    fin = threading.Event()
+    def pagina():
+        while not fin.is_set():
+            c.estado(pagina="prueba")
+            time.sleep(0.5)
+    threading.Thread(target=pagina, daemon=True).start()
+    yield c
+    fin.set()
+    c.cerrar()
+
+
+def esperar(cond, timeout=10):
+    fin = time.monotonic() + timeout
+    while time.monotonic() < fin:
+        if cond():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def preparar(ctl):
+    ctl.buscar(1)
+    assert esperar(lambda: len(ctl.drones) == 2)
+    a = sorted(ctl.drones)
+    ctl.poner_etiqueta(a[0], "Dron 1")
+    ctl.poner_etiqueta(a[1], "Dron 2")
+    ctl.conectar(a)
+    assert esperar(lambda: all(d.estado == "conectado" for d in ctl.drones.values()))
+    assert ctl.camara_iniciar("sim")["ok"]
+    assert esperar(lambda: ctl.posicion_dron(a[0]) is not None)
+    return a
+
+
+def test_no_se_activa_sin_camara(ctl):
+    assert ctl.poner_sujecion(activa=True)["ok"] is False
+    assert ctl.poner_sujecion(fuerza=7)["ok"] is False
+
+
+def test_mantiene_su_sitio_frente_a_la_deriva(ctl):
+    a = preparar(ctl)
+    p0 = ctl.posicion_dron(a[0])
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    assert esperar(lambda: ctl.drones[a[0]].vuelo() == "hovering")
+    time.sleep(9)
+    p = ctl.posicion_dron(a[0])
+    d = ctl.drones[a[0]]
+    assert d.control is not None and d.sujecion_estado == "corrigiendo"
+    # sin corregir, en 9 s habría derivado unos 180 cm; corrigiendo, sigue cerca de donde despegó
+    desvio = math.hypot(p["x"] - p0["x"], p["y"] - p0["y"])
+    print("desvío tras 9 s manteniendo posición: %.1f cm" % desvio)
+    assert desvio < 12, (p0, p)
+    assert ctl.drones[a[0]].mambo is not None
+    sd = list(simulador.DRONES.values())[0]
+    assert any(f == 1 for f, *_ in sd.pcmd[-20:]), "debería estar enviando inclinaciones (PCMD flag 1)"
+    # al aterrizar deja de pilotar enseguida
+    ctl.aterrizar([a[0]])
+    assert esperar(lambda: ctl.drones[a[0]].vuelo() == "landed")
+    assert ctl.drones[a[0]].control is None
+
+
+def test_sin_mantener_posicion_deriva(ctl):
+    a = preparar(ctl)
+    p0 = ctl.posicion_dron(a[1])
+    assert ctl.despegar([a[1]])["ok"]
+    assert esperar(lambda: ctl.drones[a[1]].vuelo() == "hovering")
+    time.sleep(1.5)
+    p = ctl.posicion_dron(a[1])
+    assert p is not None and math.hypot(p["x"] - p0["x"], p["y"] - p0["y"]) > 20     # ~20 cm/s hacia atrás
+    sd = list(simulador.DRONES.values())[1]
+    assert all(f == 0 for f, *_ in sd.pcmd), "sin «Mantener posición» solo se envían PCMD sin pilotaje"
+    ctl.aterrizar(None)
+
+
+def test_si_pierde_la_etiqueta_deja_de_corregir_y_aterriza(ctl):
+    a = preparar(ctl)
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    d = ctl.drones[a[0]]
+    assert esperar(lambda: d.sujecion_estado == "corrigiendo")
+    ctl.camara.lectura = lambda n: None           # la cámara deja de ver las etiquetas
+    assert esperar(lambda: d.sujecion_estado == "sin etiqueta", 2)
+    assert esperar(lambda: not d._pilotando, 2)    # devuelve el control al Mambo
+    assert esperar(lambda: d.vuelo() in ("landing", "landed"), 6)
+
+
+def test_si_se_aleja_demasiado_aterriza(ctl):
+    a = preparar(ctl)
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    d = ctl.drones[a[0]]
+    assert esperar(lambda: d.sujecion_estado == "corrigiendo")
+    real = ctl.camara.lectura
+    def lejos(n):
+        e = real(n)
+        if e is not None:
+            e = dict(e, x=e["x"] + 80)
+        return e
+    ctl.camara.lectura = lejos
+    assert esperar(lambda: d.vuelo() in ("landing", "landed"), 4)
