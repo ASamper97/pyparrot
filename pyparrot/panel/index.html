@@ -58,7 +58,8 @@
   .tabswarn { background: #fff4e0; color: #7a4a00; border-bottom: 1px solid #f1d29a; padding: 6px 16px; font-weight: 600; }
 
   /* ---- dos mitades: flota (izquierda) y vista desde arriba (derecha) ---- */
-  main { display: grid; grid-template-columns: minmax(540px, 1fr) minmax(0, 1fr); min-height: 0; }
+  header { grid-row: 1; } .tabswarn { grid-row: 2; }
+  main { grid-row: 3; display: grid; grid-template-columns: minmax(540px, 1fr) minmax(0, 1fr); min-height: 0; }
   .mitad { display: flex; flex-direction: column; min-height: 0; padding: 12px 16px; }
   .mitad + .mitad { border-left: 1px solid var(--marco); }
   h2 { font-size: 13px; font-weight: 600; color: var(--apagado); margin: 0 0 8px; }
