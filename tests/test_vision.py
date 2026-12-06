@@ -23,3 +23,13 @@ def test_sin_etiquetas():
     import numpy as np
     etiquetas, escala = detectar(np.full((720, 1280, 3), 200, np.uint8), _detector())
     assert etiquetas == [] and escala is None
+
+
+def test_ignora_numeros_no_impresos():
+    f = FuenteSimulada()
+    f.drones.clear()
+    f.drones[3] = [0, 0, 0]
+    f.drones[17] = [40, 0, 0]          # número que no viene en el PDF: se trata como fantasma
+    ok, frame = f.leer()
+    etiquetas, _ = detectar(frame, _detector())
+    assert [e["id"] for e in etiquetas] == [3]

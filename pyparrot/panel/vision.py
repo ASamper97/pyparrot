@@ -19,6 +19,8 @@ import numpy as np
 
 DICCIONARIO = cv2.aruco.DICT_4X4_50
 LADO_ETIQUETA_CM = 5.0
+# solo los números que vienen impresos en el PDF; cualquier otro es una detección fantasma
+IDS_VALIDOS = frozenset(range(1, 10))
 
 
 def _detector():
@@ -27,7 +29,7 @@ def _detector():
     return cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(DICCIONARIO), params)
 
 
-def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM):
+def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM, ids_validos=IDS_VALIDOS):
     """
     :return: (etiquetas, cm_por_px) donde etiquetas es una lista de dicts
              {id, x, y, rumbo, px, py, lado_px} con x a la derecha, y hacia arriba (cm, desde el centro
@@ -43,6 +45,8 @@ def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM):
     crudas = []
     lados = []
     for c, mid in zip(esquinas, ids.flatten()):
+        if ids_validos is not None and int(mid) not in ids_validos:
+            continue
         p = c.reshape(4, 2)          # sup-izq, sup-der, inf-der, inf-izq (según la propia etiqueta)
         centro = p.mean(axis=0)
         frente = (p[0] + p[1]) / 2.0 - (p[3] + p[2]) / 2.0     # de abajo a arriba de la etiqueta = DELANTE
@@ -50,6 +54,8 @@ def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM):
         lado = float(np.mean([np.linalg.norm(p[i] - p[(i + 1) % 4]) for i in range(4)]))
         lados.append(lado)
         crudas.append((int(mid), centro, rumbo, lado, p))
+    if not crudas:
+        return [], None
     cm_por_px = lado_cm / float(np.median(lados))
     etiquetas = []
     for mid, centro, rumbo, lado, p in crudas:
