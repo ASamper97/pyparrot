@@ -105,3 +105,12 @@ venv.bak/
 
 # emacs files
 *~
+
+# panel
+drones.json
+drones_simulados.json
+instalacion.log
+.venv/
+diagnostico_bluetooth.log
+registros/
+registros_simulados/

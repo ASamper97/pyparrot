@@ -11,8 +11,9 @@ from pyparrot.networking.wifiConnection import WifiConnection
 try:
     from pyparrot.networking.bleConnection import BLEConnection
     BLEAvailable = True
-except:
+except ImportError as _ble_import_error:
     BLEAvailable = False
+    print("BLE not available (%s). Install it with: pip install bleak" % _ble_import_error)
 from pyparrot.utils.colorPrint import color_print
 from pyparrot.commandsandsensors.DroneCommandParser import DroneCommandParser
 from pyparrot.commandsandsensors.DroneSensorParser import DroneSensorParser
@@ -112,7 +113,8 @@ class MinidroneSensors:
 
 
         # add it to the sensors
-        if (name == "BatteryStateChanged_battery_percent"):
+        # the XML names this sensor "BatteryStateChanged_percent"; keep the old name for compatibility
+        if (name in ("BatteryStateChanged_percent", "BatteryStateChanged_battery_percent")):
             self.battery = value
         elif (name == "FlyingStateChanged_state"):
             self.flying_state = value
@@ -328,7 +330,7 @@ class Minidrone:
                 self.drone_connection = BLEConnection(address, self)
             else:
                 self.drone_connection = None
-                color_print("ERROR: you are trying to use a BLE connection on a system that doesn't have BLE installed.", "ERROR")
+                color_print("ERROR: you are trying to use a BLE connection but bleak is not installed (pip install bleak).", "ERROR")
                 return
 
         # intialize the command parser

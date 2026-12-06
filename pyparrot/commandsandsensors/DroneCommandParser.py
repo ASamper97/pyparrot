@@ -2,6 +2,19 @@ import untangle
 import os
 from os.path import join
 
+
+def xml_classes(project):
+    """
+    The <class> elements of a command XML project. untangle renamed reserved words over
+    time ("myclass" in old versions, "class_" in untangle >= 1.2), so accept both.
+    """
+    for name in ("class_", "myclass"):
+        try:
+            return getattr(project, name)
+        except AttributeError:
+            continue
+    return []
+
 class DroneCommandParser:
     def __init__(self):
         # store the commandsandsensors as they are called so you don't have to parse each time
@@ -42,7 +55,7 @@ class DroneCommandParser:
         # run the search first in minidrone xml and then hit common if that failed
         project_id = int(my_file.project['id'])
 
-        for child in my_file.project.myclass:
+        for child in xml_classes(my_file.project):
             if child['name'] == myclass:
                 class_id = int(child['id'])
                 #print child['name']
@@ -84,7 +97,7 @@ class DroneCommandParser:
         # run the search first in minidrone xml and then hit common if that failed
         project_id = int(my_file.project['id'])
 
-        for child in my_file.project.myclass:
+        for child in xml_classes(my_file.project):
             if child['name'] == myclass:
                 class_id = int(child['id'])
                 #print child['name']

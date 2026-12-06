@@ -1,3 +1,68 @@
+# pyparrot con soporte para Windows (fork de ASamper97)
+
+Este fork sustituye bluepy (solo Linux) por [bleak](https://github.com/hbldh/bleak) en la conexión Bluetooth LE
+de los minidrones (Mambo, Swing). Funciona en **Windows 10/11, Linux y macOS** y permite **controlar varios Mambo a la vez**
+desde Python normal (un bucle asyncio compartido en segundo plano).
+
+## Instalación
+
+```
+pip install -e .          # instala también bleak, untangle y zeroconf
+```
+
+## En Windows, con doble clic
+
+1. `0_instalar.bat`: comprueba Python, crea el entorno, instala, pasa las pruebas y comprueba el Bluetooth.
+2. `1_buscar_drones.bat`: muestra las direcciones de los Mambo encendidos.
+3. `2_prueba_sin_volar.bat`: conecta, lee batería y desconecta.
+4. `3_volar.bat`: vuelo de prueba (pide confirmación antes de despegar).
+5. `4_panel.bat`: **panel de control visual** en el navegador (drones reales).
+6. `5_panel_simulado.bat`: el mismo panel con 5 drones simulados, para practicar sin hardware.
+
+## Panel de control visual
+
+`python -m pyparrot.panel` (o `--simulado`) abre http://127.0.0.1:8765 con:
+
+- Buscar drones, conectar/desconectar y ponerles nombre (se guarda en `drones.json`).
+- Tarjeta por dron con estado de vuelo, batería y señal.
+- Despegar con lista de comprobación previa, vuelo de prueba con aterrizaje automático, giros de 90°.
+- **ATERRIZAR TODOS** (botón o barra espaciadora) y corte de motores manteniendo pulsado 1 s.
+- No despega si un dron no está conectado, no está en tierra o tiene poca batería.
+- Si la página deja de comunicarse 5 s con drones en vuelo, aterrizan todos.
+- Al cerrar la ventana del panel, los drones aterrizan y se desconectan.
+
+## Uso rápido desde terminal
+
+1. Enciende los Mambo (sin cámara FPV y sin conectarlos al móvil) y busca sus direcciones:
+   ```
+   python -m pyparrot.scripts.findMinidrone
+   ```
+2. Primera prueba **sin volar** (conecta, lee batería y desconecta):
+   ```
+   python examples/demoMamboSwarm.py --dry-run DIR1 DIR2
+   ```
+3. Vuelo de prueba en interior, espacio despejado y ~2 m entre drones (Ctrl+C aterriza todos):
+   ```
+   python examples/demoMamboSwarm.py --hover 5 DIR1 DIR2
+   ```
+   Si algún dron no conecta o tiene menos de 20 % de batería, no despega ninguno.
+
+Los scripts de pyparrot existentes funcionan sin cambios con `Mambo(direccion, use_wifi=False)`.
+
+## Cambios respecto al original
+
+- `pyparrot/networking/bleConnection.py`: reescrito con bleak, misma API pública.
+- `pyparrot/scripts/findMinidrone.py`: escáner con bleak (sin sudo).
+- `examples/demoMamboSwarm.py`: demo de enjambre (conexión en paralelo, despegue/aterrizaje sincronizados).
+- Corregido: el parser XML no funcionaba con versiones actuales de `untangle`.
+- Corregido: la batería del Mambo nunca se actualizaba (siempre 100 %).
+- `setup.py`: dependencias `bleak` y `zeroconf`, Python >= 3.9.
+- `tests/test_ble_mock.py`: pruebas sin hardware con un Mambo simulado (`python -m pytest tests`).
+
+**Pendiente:** probarlo con drones reales. Las pruebas actuales usan un dron simulado.
+
+---
+
 # pyparrot
 Python interface for Parrot Drones
 

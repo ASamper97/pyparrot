@@ -1,0 +1,735 @@
+"""
+Controlador del enjambre para el panel web.
+
+Cada dron tiene su propio hilo con una cola de órdenes. El hilo envía las órdenes de una
+en una y, mientras no hay órdenes, llama a smart_sleep() para seguir recibiendo batería y
+estado de vuelo. Así la página web solo encola órdenes y lee el estado; nunca se bloquea.
+
+Seguridad:
+- No se despega si un dron seleccionado no está conectado, está en vuelo o tiene poca batería.
+- Aterrizar y cortar motores pasan por delante de cualquier otra orden pendiente.
+- El aterrizaje se reintenta hasta que el dron informa de que está aterrizando o en tierra.
+- Si la página deja de comunicarse con el servidor varios segundos con drones en vuelo,
+  se ordena aterrizar a todos.
+"""
+import asyncio
+import collections
+import json
+import os
+import re
+import threading
+import time
+
+import pyparrot.networking.bleConnection as blec
+from pyparrot.panel.registro import Registro
+from pyparrot.Minidrone import Mambo
+
+FLYING = ("takingoff", "hovering", "flying")
+ESTADOS_ES = {"landed": "en tierra", "takingoff": "despegando", "hovering": "en el aire", "flying": "volando",
+              "landing": "aterrizando", "emergency": "en emergencia", "rolling": "rodando", "init": "iniciando"}
+MINIDRONE_NAMES = ("Mambo", "Swing")
+# prefijos de dirección Bluetooth de Parrot y nombres de otros minidrones Parrot, para el diagnóstico
+PARROT_PREFIJOS = ("E0:14", "D0:3A", "A0:14:3D", "90:03:B7", "90:3A:E6", "00:12:1C", "00:26:7E")
+OTROS_PARROT = ("RS_", "Travis", "Mars", "Maclan", "Blaze", "Orak", "NewZ", "Swat")
+
+
+class Dron:
+    def __init__(self, address, name, controlador):
+        self.address = address
+        self.name = name
+        self.c = controlador
+        self.rssi = None
+        self.estado = "desconectado"     # desconectado, conectando, conectado, error
+        self.error = None
+        self.mambo = None
+        self._ordenes = collections.deque()
+        self._cv = threading.Condition()
+        self._parar = False
+        self._hilo = None
+        self._aterrizar_hasta = 0.0
+        self._ultimo_aterrizar = 0.0
+        self._compensando = False      # si en la última vuelta se envió compensación
+        self._pcmd_tuple = None
+        self._vuelo_prueba = None      # segundos en el aire pedidos para un vuelo de prueba
+        self._aterrizar_en = 0.0       # momento en que el vuelo de prueba debe aterrizar
+
+    # ---------------- estado ----------------
+    def vuelo(self):
+        if self.mambo is None or self.estado != "conectado":
+            return None
+        return self.mambo.sensors.flying_state
+
+    def bateria(self):
+        if self.mambo is None or self.estado != "conectado":
+            return None
+        return self.mambo.sensors.battery
+
+    def en_vuelo(self):
+        return self.vuelo() in FLYING
+
+    def foto(self):
+        return {
+            "address": self.address,
+            "name": self.name,
+            "label": self.c.etiquetas.get(self.address, ""),
+            "rssi": self.rssi,
+            "estado": self.estado,
+            "vuelo": self.vuelo(),
+            "bateria": self.bateria(),
+            "error": self.error,
+            "etiqueta": self.c.numero_etiqueta(self.address),
+            "pos": self.c.posicion_dron(self.address),
+        }
+
+    # ---------------- órdenes ----------------
+    def encolar(self, nombre, funcion, urgente=False):
+        with self._cv:
+            if urgente:
+                # lo urgente (aterrizar, cortar motores) va primero y anula despegues/giros pendientes
+                self._ordenes.clear()
+                self._ordenes.appendleft((nombre, funcion))
+            else:
+                self._ordenes.append((nombre, funcion))
+            self._cv.notify()
+
+    def _siguiente(self):
+        with self._cv:
+            return self._ordenes.popleft() if self._ordenes else None
+
+    # ---------------- ciclo de vida ----------------
+    def conectar(self):
+        if self._hilo is not None and self._hilo.is_alive():
+            return
+        self._parar = False
+        self.error = None
+        self.estado = "conectando"
+        self._hilo = threading.Thread(target=self._bucle, name="dron-%s" % self.address, daemon=True)
+        self._hilo.start()
+
+    def desconectar(self):
+        self._parar = True
+        with self._cv:
+            self._cv.notify()
+
+    def _bucle(self):
+        nombre = self.c.nombre(self.address)
+        self.c.log("info", "%s: conectando..." % nombre)
+        self.c.evento(self, "conectando")
+        t_inicio = time.monotonic()
+        ultimo_vuelo = None
+        try:
+            self.mambo = Mambo(self.address, use_wifi=False)
+
+            def aviso_enlace(evento, detalle):
+                self.c.evento(self, evento, detalle)
+                if evento == "enlace_perdido":
+                    self.c.log("aviso", "%s: se ha cortado el Bluetooth, reconectando..." % self.c.nombre(self.address))
+                elif evento == "reconectado":
+                    self.c.log("ok", "%s: Bluetooth reconectado (%s)" % (self.c.nombre(self.address), detalle))
+            self.mambo.drone_connection.on_event = aviso_enlace
+            if not self.mambo.connect(num_retries=3):
+                motivo = getattr(self.mambo.drone_connection, "last_error", None) or "sin detalle"
+                self.estado = "error"
+                self.error = "No se pudo conectar: %s" % motivo
+                self.c.log("error", "%s: no se pudo conectar (%s). ¿Está encendido y sin conectar al móvil?"
+                           % (nombre, motivo))
+                self.c.evento(self, "fallo_conexion", "%s (%.1f s)" % (motivo, time.monotonic() - t_inicio))
+                return
+            # no se da por conectado hasta tener su estado real (batería y si está en tierra)
+            self.mambo.smart_sleep(1)
+            self.mambo.ask_for_state_update()
+            self.mambo.smart_sleep(1)
+            self.estado = "conectado"
+            self.c.log("ok", "%s: conectado" % nombre)
+            self.c.evento(self, "conectado", "%.1f s" % (time.monotonic() - t_inicio))
+
+            ultima_vuelta = time.monotonic()
+            while not self._parar:
+                # mide si el hilo de este dron se queda bloqueado (Bluetooth saturado o lento)
+                ahora = time.monotonic()
+                if ahora - ultima_vuelta > 1.0:
+                    self.c.evento(self, "retraso_ble", "%.2f s sin poder atender al dron" % (ahora - ultima_vuelta))
+                    if ahora - ultima_vuelta > 2.0:
+                        self.c.log("aviso", "%s: Bluetooth lento (%.1f s de retraso)" % (nombre, ahora - ultima_vuelta))
+                ultima_vuelta = ahora
+                orden = self._siguiente()
+                if orden is not None:
+                    titulo, funcion = orden
+                    try:
+                        funcion()
+                    except Exception as e:
+                        self.c.log("error", "%s: fallo en '%s': %s" % (nombre, titulo, e))
+                    continue
+
+                self._servicio_aterrizaje()
+                self._servicio_mantener_enlace()
+                self.mambo.smart_sleep(0.1)
+
+                vuelo = self.vuelo()
+                if vuelo != ultimo_vuelo:
+                    if ultimo_vuelo is not None:
+                        self.c.evento(self, "estado", "%s -> %s" % (ultimo_vuelo, vuelo))
+                    # de 'en el aire' a 'en tierra' sin pasar por 'aterrizando': se ha caído
+                    if ultimo_vuelo in ("takingoff", "hovering", "flying") and vuelo == "landed":
+                        self.cancelar_vuelo_prueba()
+                        self._aterrizar_hasta = 0.0
+                        self.c.evento(self, "caida", "de %s a landed sin aterrizar" % ultimo_vuelo)
+                        self.c.log("error", "%s: ¡CAÍDA! Ha pasado de en el aire a en tierra sin aterrizar. "
+                                            "Revisa hélices y motores antes de volver a volar." % nombre)
+                    ultimo_vuelo = vuelo
+                    # el vuelo de prueba cuenta desde que el dron está de verdad en el aire
+                    if vuelo == "hovering" and self._vuelo_prueba:
+                        self._aterrizar_en = time.monotonic() + self._vuelo_prueba
+                        self._vuelo_prueba = None
+                if self._aterrizar_en and time.monotonic() >= self._aterrizar_en:
+                    self._aterrizar_en = 0.0
+                    self.c.log("info", "%s: fin del vuelo de prueba" % nombre)
+                    self.c.evento(self, "fin_vuelo_prueba")
+                    self._aterrizar()
+
+                conn = self.mambo.drone_connection
+                if not conn.is_connected() and not conn._closing:
+                    self.c.log("aviso", "%s: enlace perdido, reintentando..." % nombre)
+                    self.c.evento(self, "enlace_perdido")
+                    if not conn._reconnect(3):
+                        self.estado = "error"
+                        self.error = "Enlace perdido"
+                        self.c.log("error", "%s: enlace perdido definitivamente" % nombre)
+                        return
+                    self.c.log("ok", "%s: reconectado" % nombre)
+                    self.c.evento(self, "reconectado")
+
+            if self.en_vuelo():
+                self.c.log("aviso", "%s: estaba en vuelo, aterrizando antes de desconectar" % nombre)
+                self.mambo.land()
+                self.mambo.safe_land(6)
+        except Exception as e:
+            self.estado = "error"
+            self.error = str(e)
+            self.c.log("error", "%s: %s" % (nombre, e))
+            self.c.evento(self, "error", str(e))
+        finally:
+            try:
+                if self.mambo is not None:
+                    self.mambo.disconnect()
+            except Exception:
+                pass
+            if self.estado != "error":
+                self.estado = "desconectado"
+                self.c.log("info", "%s: desconectado" % nombre)
+            self.c.evento(self, "desconectado")
+
+    # ---------------- acciones de vuelo (se ejecutan en el hilo del dron) ----------------
+    def _despegar(self):
+        if self.vuelo() != "landed":
+            return
+        self.c.log("info", "%s: despegando" % self.c.nombre(self.address))
+        t0 = time.monotonic()
+        ok = self.mambo.takeoff()
+        tardo = time.monotonic() - t0
+        if not ok:
+            self.c.log("aviso", "%s: el dron no confirmó el despegue" % self.c.nombre(self.address))
+        if not ok or tardo > 1.0:
+            # el dron confirma en ~0,1 s; más tiempo significa paquetes perdidos y reintentos por Bluetooth
+            self.c.evento(self, "despegue_lento", "confirmado=%s en %.2f s" % (ok, tardo))
+
+    def programar_vuelo_prueba(self, segundos):
+        self._vuelo_prueba = float(segundos)
+        # por si nunca llega a "en el aire": aterriza igualmente pasado un margen
+        self._aterrizar_en = time.monotonic() + 10 + float(segundos)
+
+    def cancelar_vuelo_prueba(self):
+        self._vuelo_prueba = None
+        self._aterrizar_en = 0.0
+
+    def _aterrizar(self):
+        self._aterrizar_hasta = time.monotonic() + 8
+        self._ultimo_aterrizar = time.monotonic()
+        self.mambo.land()
+
+    def _servicio_aterrizaje(self):
+        # reintenta aterrizar cada segundo hasta que el dron diga que aterriza o está en tierra
+        ahora = time.monotonic()
+        if ahora > self._aterrizar_hasta:
+            return
+        if self.vuelo() in ("landing", "landed", "emergency"):
+            self._aterrizar_hasta = 0.0
+            return
+        if ahora - self._ultimo_aterrizar > 1.0:
+            self._ultimo_aterrizar = ahora
+            self.mambo.land()
+
+    def _calibrar(self):
+        if self.vuelo() != "landed":
+            return
+        self.mambo.flat_trim()
+        self.c.log("ok", "%s: calibrado (flat trim)" % self.c.nombre(self.address))
+
+    def _servicio_mantener_enlace(self):
+        """Cada 0,5 s, un PCMD 'sin pilotaje' (no mueve el dron) para que el Bluetooth no se corte por inactividad."""
+        ahora = time.monotonic()
+        if ahora - getattr(self, "_ultimo_keepalive", 0.0) < 0.5:
+            return
+        self._ultimo_keepalive = ahora
+        if self._pcmd_tuple is None:
+            self._pcmd_tuple = self.mambo.command_parser.get_command_tuple("minidrone", "Piloting", "PCMD")
+        try:
+            self.mambo.drone_connection.send_pcmd_idle(self._pcmd_tuple)
+        except Exception:
+            pass
+
+    def _servicio_compensacion(self):
+        """
+        DESACTIVADO: mandar pilotaje manual (PCMD con flag 1) hace que el Mambo deje de usar su propia
+        estabilización por cámara, así que en vez de corregir el desplazamiento lo empeora.
+        Se deja el código por si sirve con otro tipo de dron; no se llama desde el bucle.
+        """
+        """
+        Mientras el dron está quieto en el aire, le manda un pequeño empuje fijo (como el 'trim' de un
+        mando de radiocontrol) para contrarrestar su tendencia a desplazarse. Nunca durante el despegue,
+        el aterrizaje o una orden de aterrizar.
+        """
+        comp = self.c.compensacion(self.address)
+        adelante, lateral = comp["adelante"], comp["lateral"]
+        activo = (self.vuelo() in ("hovering", "flying") and time.monotonic() > self._aterrizar_hasta
+                  and (adelante or lateral))
+        if activo:
+            self.mambo.fly_direct(roll=lateral, pitch=adelante, yaw=0, vertical_movement=0)
+            self._compensando = True
+        elif self._compensando:
+            # deja de empujar: un último mensaje a cero
+            if self.vuelo() in ("hovering", "flying"):
+                self.mambo.fly_direct(roll=0, pitch=0, yaw=0, vertical_movement=0)
+            self._compensando = False
+
+    def _cortar_motores(self):
+        self._aterrizar_hasta = 0.0
+        self.mambo.emergency()
+
+    def _girar(self, grados):
+        if self.en_vuelo():
+            self.mambo.turn_degrees(grados)
+
+
+class Controlador:
+    def __init__(self, bateria_minima=20, archivo_etiquetas="drones.json", simulado=False):
+        self.bateria_minima = bateria_minima
+        self.simulado = simulado
+        self.drones = collections.OrderedDict()
+        self.buscando = False
+        self._log = collections.deque(maxlen=300)
+        self._log_id = 0
+        self._log_lock = threading.Lock()
+        self.archivo_etiquetas = archivo_etiquetas
+        self.etiquetas = self._cargar_etiquetas()
+        self.archivo_compensaciones = "compensaciones_simuladas.json" if simulado else "compensaciones.json"
+        self.compensaciones = self._cargar_json(self.archivo_compensaciones)
+        self.ultimo_contacto = time.monotonic()
+        self.arranque = "%x" % int(time.time() * 1000)   # cambia en cada arranque del panel
+        self.paginas = {}              # id de cada pestaña del panel -> última vez que preguntó
+        self._temporizadores = []
+        self.registro = Registro("registros_simulados" if simulado else "registros")
+        self.camara = None                  # se crea al iniciar la cámara (requiere OpenCV)
+        self._ultimo_registro_pos = 0.0
+        threading.Thread(target=self._vigilancia, name="vigilancia", daemon=True).start()
+        self.log("info", "Panel iniciado en modo %s" % ("SIMULADO" if simulado else "REAL (Bluetooth)"))
+
+    # ---------------- utilidades ----------------
+    def log(self, nivel, texto):
+        with self._log_lock:
+            self._log_id += 1
+            self._log.append({"id": self._log_id, "t": time.strftime("%H:%M:%S"), "nivel": nivel, "texto": texto})
+
+    def evento(self, dron, evento, detalle=""):
+        """Una fila en el CSV de la sesión (dron puede ser None para sucesos generales)."""
+        if dron is None:
+            self.registro.evento("", "", evento, detalle)
+        else:
+            self.registro.evento(self.nombre(dron.address), dron.address, evento, detalle,
+                                 dron.bateria(), dron.vuelo())
+        if self.registro.ruta and not getattr(self, "_ruta_avisada", False):
+            self._ruta_avisada = True
+            self.log("info", "Registro de esta sesión: %s" % os.path.abspath(self.registro.ruta))
+
+    def log_desde(self, ultimo_id):
+        with self._log_lock:
+            return [e for e in self._log if e["id"] > ultimo_id]
+
+    def nombre(self, address):
+        return self.etiquetas.get(address) or (self.drones[address].name if address in self.drones else address)
+
+    def _cargar_etiquetas(self):
+        try:
+            with open(self.archivo_etiquetas, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _cargar_json(ruta):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    LIMITE_COMPENSACION = 25
+
+    def compensacion(self, address):
+        c = self.compensaciones.get(address) or {}
+        return {"adelante": int(c.get("adelante", 0)), "lateral": int(c.get("lateral", 0))}
+
+    def ajustar_compensacion(self, address, eje, delta=None, valor=None):
+        """eje: 'adelante' (+ hacia delante) o 'lateral' (+ hacia la derecha). En % de la inclinación máxima."""
+        if address not in self.drones or eje not in ("adelante", "lateral"):
+            return {"ok": False, "error": "Dron o eje no válido"}
+        c = self.compensacion(address)
+        nuevo = int(valor) if valor is not None else c[eje] + int(delta or 0)
+        nuevo = max(-self.LIMITE_COMPENSACION, min(self.LIMITE_COMPENSACION, nuevo))
+        c[eje] = nuevo
+        self.compensaciones[address] = c
+        try:
+            with open(self.archivo_compensaciones, "w", encoding="utf-8") as f:
+                json.dump(self.compensaciones, f, indent=2)
+        except Exception as e:
+            self.log("aviso", "No se pudo guardar la compensación: %s" % e)
+        d = self.drones[address]
+        self.evento(d, "compensacion", "adelante=%d lateral=%d" % (c["adelante"], c["lateral"]))
+        self.log("info", "%s: compensación adelante %+d, lateral %+d" % (self.nombre(address), c["adelante"], c["lateral"]))
+        return {"ok": True, "comp": c}
+
+    def poner_etiqueta(self, address, etiqueta):
+        etiqueta = (etiqueta or "").strip()[:30]
+        if etiqueta:
+            self.etiquetas[address] = etiqueta
+        else:
+            self.etiquetas.pop(address, None)
+        try:
+            with open(self.archivo_etiquetas, "w", encoding="utf-8") as f:
+                json.dump(self.etiquetas, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            self.log("aviso", "No se pudieron guardar los nombres: %s" % e)
+        return {"ok": True}
+
+    def paginas_activas(self, segundos=3.0):
+        ahora = time.monotonic()
+        return sum(1 for t in list(self.paginas.values()) if ahora - t <= segundos)
+
+    # ---------------- cámara (fase 3) ----------------
+    def numero_etiqueta(self, address):
+        """El número de etiqueta sale del nombre del dron: 'Dron 3' lleva la etiqueta 3."""
+        m = re.search(r"\d+", self.etiquetas.get(address, ""))
+        return int(m.group()) if m else None
+
+    def posicion_dron(self, address):
+        n = self.numero_etiqueta(address)
+        if n is None or self.camara is None or not self.camara.activa:
+            return None
+        return self.camara.posicion(n)
+
+    def _al_detectar(self, etiquetas):
+        # cada 0,5 s, la posición de cada etiqueta vista queda en el registro (para medir desplazamientos)
+        ahora = time.monotonic()
+        if ahora - self._ultimo_registro_pos < 0.5:
+            return
+        self._ultimo_registro_pos = ahora
+        por_numero = {self.numero_etiqueta(a): d for a, d in list(self.drones.items())}
+        for e in etiquetas:
+            d = por_numero.get(e["id"])
+            detalle = "x=%.1f y=%.1f rumbo=%.0f" % (e["x"], e["y"], e["rumbo"])
+            if d is not None:
+                self.registro.evento(self.nombre(d.address), d.address, "posicion", detalle, d.bateria(), d.vuelo())
+            else:
+                self.registro.evento("etiqueta %d" % e["id"], "", "posicion", detalle)
+
+    def _crear_camara(self):
+        if self.camara is None:
+            from pyparrot.panel.vision import Camara
+            self.camara = Camara(al_detectar=self._al_detectar)
+        return self.camara
+
+    def camara_fuentes(self):
+        try:
+            from pyparrot.panel.vision import buscar_camaras
+        except ImportError as e:
+            return {"ok": False, "error": "Falta OpenCV: vuelve a ejecutar 0_instalar.bat (%s)" % e}
+        if self.camara is not None and self.camara.activa:
+            return {"ok": False, "error": "Detén la cámara antes de buscar otras"}
+        fuentes = [{"valor": str(c["indice"]), "texto": "Cámara %d (%s)" % (c["indice"], c["resolucion"])}
+                   for c in buscar_camaras()]
+        if self.simulado:
+            fuentes.insert(0, {"valor": "sim", "texto": "Cámara simulada"})
+        self.log("info", "Cámaras encontradas: %s" % (", ".join(f["texto"] for f in fuentes) or "ninguna"))
+        return {"ok": True, "fuentes": fuentes}
+
+    def camara_iniciar(self, fuente):
+        try:
+            cam = self._crear_camara()
+        except ImportError as e:
+            return {"ok": False, "error": "Falta OpenCV: vuelve a ejecutar 0_instalar.bat (%s)" % e}
+        if fuente in (None, ""):
+            return {"ok": False, "error": "Elige una cámara"}
+        cam.iniciar(str(fuente))
+        self.log("info", "Iniciando cámara %s" % fuente)
+        self.evento(None, "camara_iniciar", str(fuente))
+        return {"ok": True}
+
+    def camara_detener(self):
+        if self.camara is not None:
+            self.camara.detener()
+            self.log("info", "Cámara detenida")
+            self.evento(None, "camara_detener")
+        return {"ok": True}
+
+    def camara_foto(self):
+        if self.camara is None or not self.camara.activa:
+            return {"ok": False, "error": "Inicia la cámara antes de guardar una foto"}
+        carpeta = "registros_simulados" if self.simulado else "registros"
+        os.makedirs(carpeta, exist_ok=True)
+        ruta = os.path.join(carpeta, "foto_camara_%s.png" % time.strftime("%Y-%m-%d_%H-%M-%S"))
+        if not self.camara.guardar_foto(ruta):
+            return {"ok": False, "error": "Todavía no hay imagen de la cámara"}
+        n = len([e for e in self.camara.estado().get("etiquetas", []) if e.get("edad", 9) < 0.5])
+        self.log("ok", "Foto guardada (%d etiquetas visibles): %s" % (n, os.path.abspath(ruta)))
+        self.evento(None, "camara_foto", ruta)
+        return {"ok": True, "ruta": os.path.abspath(ruta)}
+
+    def estado_camara(self):
+        if self.camara is None:
+            return {"activa": False}
+        # nombres de los drones para dibujarlos en el vídeo
+        self.camara.nombres = {self.numero_etiqueta(a): self.nombre(a) for a in list(self.drones)
+                               if self.numero_etiqueta(a) is not None}
+        return self.camara.estado()
+
+    def estado(self, pagina=None):
+        ahora = time.monotonic()
+        self.ultimo_contacto = ahora
+        if pagina:
+            self.paginas[pagina] = ahora
+            for k, t in list(self.paginas.items()):
+                if ahora - t > 30:
+                    self.paginas.pop(k, None)
+        return {
+            "camara": self.estado_camara(),
+            "arranque": self.arranque,
+            "pestanas": self.paginas_activas(),
+            "simulado": self.simulado,
+            "buscando": self.buscando,
+            "bateria_minima": self.bateria_minima,
+            "drones": [d.foto() for d in self.drones.values()],
+        }
+
+    def _sel(self, addresses):
+        return [self.drones[a] for a in addresses if a in self.drones]
+
+    # ---------------- búsqueda ----------------
+    def buscar(self, segundos=8):
+        if self.buscando:
+            return {"ok": False, "error": "Ya se está buscando"}
+        self.buscando = True
+        threading.Thread(target=self._buscar, args=(segundos,), daemon=True).start()
+        return {"ok": True}
+
+    def _buscar(self, segundos):
+        self.log("info", "Buscando drones durante %d s..." % segundos)
+        try:
+            encontrados = blec._BleakLoop.run(
+                blec.BleakScanner.discover(timeout=segundos, return_adv=True), timeout=segundos + 15)
+            n = 0
+            otros_parrot = []
+            todos = []
+            for device, adv in encontrados.values():
+                nombre = adv.local_name or getattr(device, "name", None) or ""
+                todos.append((adv.rssi, device.address, nombre))
+                es_parrot = device.address.upper().startswith(PARROT_PREFIJOS)
+                if not any(m in nombre for m in MINIDRONE_NAMES):
+                    if not es_parrot:
+                        continue
+                    # un Mambo al que le cambiaron el nombre (p. ej. desde la app del móvil)
+                    otros_parrot.append("%s (%s)" % (nombre or "sin nombre", device.address))
+                n += 1
+                d = self.drones.get(device.address)
+                if d is None:
+                    d = Dron(device.address, nombre, self)
+                    self.drones[device.address] = d
+                d.name = nombre
+                d.rssi = adv.rssi
+            # diagnóstico: todo lo que se ha visto queda en el CSV de la sesión
+            for rssi, addr, nombre in sorted(todos, reverse=True):
+                self.registro.evento(nombre, addr, "visto_ble", "%s dBm" % rssi)
+            conectados = [self.nombre(d.address) for d in list(self.drones.values()) if d.estado == "conectado"]
+            self.evento(None, "busqueda", "%d drones nuevos, %d dispositivos BLE en total, ya conectados: %s"
+                        % (n, len(todos), ", ".join(conectados) or "ninguno"))
+            if otros_parrot:
+                self.log("info", "Dron Parrot con nombre cambiado, añadido igualmente: %s" % "; ".join(otros_parrot))
+            self._registrar_emparejados()
+            if n:
+                self.log("ok", "Encontrados %d drones (%d dispositivos Bluetooth en total)" % (n, len(todos)))
+            else:
+                self.log("aviso", "No se ha encontrado ningún Mambo nuevo (%d dispositivos Bluetooth en total). "
+                         "Los que ya están conectados no aparecen en la búsqueda." % len(todos))
+        except Exception as e:
+            self.log("error", "Error al buscar: %s. ¿Está el Bluetooth activado?" % e)
+        finally:
+            self.buscando = False
+
+    def _registrar_emparejados(self):
+        """En Windows, anota los dispositivos Bluetooth LE emparejados: un Mambo emparejado puede no anunciarse."""
+        import sys
+        if sys.platform != "win32" or self.simulado:
+            return
+        try:
+            from winrt.windows.devices.bluetooth import BluetoothLEDevice
+            from winrt.windows.devices.enumeration import DeviceInformation
+
+            async def listar():
+                sel = BluetoothLEDevice.get_device_selector_from_pairing_state(True)
+                buscar = getattr(DeviceInformation, "find_all_async_aqs_filter", None) or DeviceInformation.find_all_async
+                return [d.name for d in await buscar(sel)]
+
+            nombres = blec._BleakLoop.run(listar(), timeout=10)
+            self.registro.evento("", "", "emparejados_windows", ", ".join(nombres) or "ninguno")
+            parrot = [x for x in nombres if any(m in (x or "") for m in MINIDRONE_NAMES)]
+            if parrot:
+                self.log("aviso", "Windows tiene emparejado: %s. Quítalo en Configuración → Bluetooth y dispositivos"
+                         % ", ".join(parrot))
+        except Exception as e:
+            self.registro.evento("", "", "emparejados_windows", "no se pudo listar: %s" % e)
+
+    # ---------------- conexión ----------------
+    def conectar(self, addresses):
+        for d in self._sel(addresses):
+            if d.estado in ("desconectado", "error"):
+                d.conectar()
+        return {"ok": True}
+
+    def desconectar(self, addresses):
+        for d in self._sel(addresses):
+            d.desconectar()
+        return {"ok": True}
+
+    # ---------------- vuelo ----------------
+    def comprobar_despegue(self, addresses):
+        problemas = []
+        sel = self._sel(addresses)
+        if not sel:
+            problemas.append("No hay ningún dron seleccionado")
+        for d in sel:
+            n = self.nombre(d.address)
+            if d.estado != "conectado":
+                problemas.append("%s no está conectado" % n)
+            elif d.vuelo() != "landed":
+                problemas.append("%s no está en tierra (%s)" % (n, ESTADOS_ES.get(d.vuelo(), d.vuelo())))
+            elif d.bateria() is not None and d.bateria() < self.bateria_minima:
+                problemas.append("%s tiene %d%% de batería (mínimo %d%%)" % (n, d.bateria(), self.bateria_minima))
+        return problemas
+
+    def despegar(self, addresses, segundos=None):
+        problemas = self.comprobar_despegue(addresses)
+        if problemas:
+            for p in problemas:
+                self.log("error", "No se despega: %s" % p)
+            return {"ok": False, "error": "; ".join(problemas)}
+        sel = self._sel(addresses)
+        self.evento(None, "orden_despegue", "%d drones%s" % (len(sel), ", vuelo de prueba %s s" % segundos if segundos else ""))
+        for d in sel:
+            self.evento(d, "orden_despegue")
+            d.encolar("despegar", d._despegar)
+        self.log("ok", "Despegue ordenado a %d drones" % len(sel))
+        if segundos:
+            for d in sel:
+                d.programar_vuelo_prueba(segundos)
+            self.log("info", "Vuelo de prueba: cada dron aterriza solo %d s después de quedarse en el aire"
+                     % int(float(segundos)))
+        return {"ok": True}
+
+    def _fin_vuelo_prueba(self, addresses):
+        self.log("info", "Fin del vuelo de prueba")
+        self.aterrizar(addresses)
+
+    def _cancelar_temporizadores(self):
+        for t in self._temporizadores:
+            t.cancel()
+        self._temporizadores = []
+
+    def aterrizar(self, addresses=None):
+        sel = self._sel(addresses) if addresses else list(self.drones.values())
+        n = 0
+        for d in sel:
+            d.cancelar_vuelo_prueba()
+            if d.estado == "conectado":
+                self.evento(d, "orden_aterrizaje", "todos" if addresses is None else "")
+                d.encolar("aterrizar", d._aterrizar, urgente=True)
+                n += 1
+        if addresses is None:
+            self._cancelar_temporizadores()
+            self.log("aviso", "ATERRIZAR TODOS (%d drones)" % n)
+        else:
+            self.log("info", "Aterrizaje ordenado a %d drones" % n)
+        return {"ok": True}
+
+    def cortar_motores(self):
+        self._cancelar_temporizadores()
+        n = 0
+        for d in self.drones.values():
+            d.cancelar_vuelo_prueba()
+            if d.estado == "conectado":
+                self.evento(d, "orden_corte_motores")
+                d.encolar("cortar motores", d._cortar_motores, urgente=True)
+                n += 1
+        self.log("error", "CORTE DE MOTORES en %d drones" % n)
+        return {"ok": True}
+
+    def calibrar(self, addresses):
+        """Flat trim: el dron toma como 'horizontal' su posición actual. Solo en tierra y en superficie plana."""
+        sel = [d for d in self._sel(addresses) if d.estado == "conectado" and d.vuelo() == "landed"]
+        for d in sel:
+            self.evento(d, "calibrar")
+            d.encolar("calibrar", d._calibrar)
+        if not sel:
+            return {"ok": False, "error": "Solo se pueden calibrar drones conectados y en tierra"}
+        self.log("info", "Calibración ordenada a %d drones" % len(sel))
+        return {"ok": True}
+
+    def girar(self, addresses, grados):
+        grados = max(-180, min(180, int(grados)))
+        sel = [d for d in self._sel(addresses) if d.en_vuelo()]
+        for d in sel:
+            self.evento(d, "orden_giro", "%d grados" % grados)
+            d.encolar("girar", lambda d=d: d._girar(grados))
+        self.log("info", "Giro de %d° ordenado a %d drones en vuelo" % (grados, len(sel)))
+        return {"ok": True}
+
+    # ---------------- vigilancia ----------------
+    def _vigilancia(self):
+        avisado = False
+        while True:
+            time.sleep(1)
+            try:
+                sin_contacto = time.monotonic() - self.ultimo_contacto
+                en_vuelo = [d for d in list(self.drones.values()) if d.en_vuelo()]
+                if sin_contacto > 5 and en_vuelo:
+                    if not avisado:
+                        self.log("aviso", "La página no responde desde hace %d s: aterrizando todos" % sin_contacto)
+                        self.evento(None, "vigilancia_aterriza", "página sin respuesta %d s" % sin_contacto)
+                        self.aterrizar(None)
+                        avisado = True
+                else:
+                    avisado = False
+            except Exception as e:
+                # la vigilancia no puede morir nunca: si algo falla, se anota y sigue
+                self.log("error", "Error en la vigilancia (sigue activa): %s" % e)
+
+    def cerrar(self):
+        """Aterriza lo que esté en vuelo y desconecta todo (al cerrar el panel)."""
+        self.aterrizar(None)
+        for d in self.drones.values():
+            d.desconectar()
+        limite = time.monotonic() + 10
+        for d in self.drones.values():
+            if d._hilo is not None:
+                d._hilo.join(max(0.1, limite - time.monotonic()))
+        if self.camara is not None:
+            self.camara.detener()
+        self.registro.cerrar()

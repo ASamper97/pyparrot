@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Enjambre Mambo</title>
+<style>
+  /* Claro y limpio. Cada color significa una sola cosa:
+     verde = en el aire y estable, negro = en tierra, ámbar = despegando, aterrizando o precaución,
+     rojo = alarma, azul = seleccionado, gris = sin conexión */
+  :root {
+    --fondo: #ffffff; --marco: #e4e7eb; --marco2: #cdd3da; --relleno: #f4f6f8;
+    --texto: #15191e; --apagado: #6b7480;
+    --verde: #0e9f50; --ambar: #c27700; --rojo: #d92d20; --cian: #1f6fd1; --selec: #eaf2fd;
+    /* alias que usa el código */
+    --muted: var(--apagado);
+    --letra: "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+    --estrecha: "Bahnschrift SemiCondensed", "Bahnschrift", "Arial Narrow", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--fondo); color: var(--texto); font: 14px/1.4 var(--letra); font-variant-numeric: tabular-nums;
+         display: grid; grid-template-rows: auto auto minmax(0, 1fr); overflow: hidden; }
+  button { font: inherit; color: var(--texto); cursor: pointer; background: #fff; border: 1px solid var(--marco2);
+           border-radius: 3px; padding: 6px 12px; }
+  button:hover:not(:disabled) { border-color: var(--cian); color: var(--cian); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--cian); outline-offset: 1px; }
+  button:disabled { color: #b4bac2; border-color: var(--marco); background: #fff; cursor: not-allowed; }
+  button.go { background: var(--verde); border-color: var(--verde); color: #fff; font-weight: 600; }
+  button.go:hover:not(:disabled) { color: #fff; background: #0b8743; border-color: #0b8743; }
+  button.go:disabled { background: #fff; color: #b4bac2; border-color: var(--marco); }
+  button.danger { background: var(--rojo); border-color: var(--rojo); color: #fff; font-weight: 700; }
+  button.danger:hover { color: #fff; background: #b8241a; border-color: #b8241a; }
+  input[type=number], input[type=text], select { font: inherit; color: var(--texto); background: #fff;
+           border: 1px solid var(--marco2); border-radius: 2px; padding: 5px 7px; }
+  input[type=number] { width: 60px; }
+
+  /* ---- cabecera ---- */
+  header { display: flex; align-items: center; gap: 22px; padding: 8px 16px; border-bottom: 1px solid var(--marco); }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  #mode { font-size: 13px; color: var(--apagado); }
+  #mode.sim { color: var(--ambar); }
+  .lectura { display: flex; gap: 18px; padding-left: 22px; border-left: 1px solid var(--marco); }
+  .lectura span { color: var(--apagado); font-size: 13px; display: flex; align-items: baseline; gap: 7px; }
+  .lectura b { font-size: 24px; font-weight: 600; color: var(--texto); line-height: 1; }
+  .lectura .a.on b { color: var(--verde); }
+  .server { font-size: 12px; color: var(--apagado); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; background: var(--verde); display: inline-block; }
+  .dot.off { background: var(--rojo); }
+  .spacer { flex: 1; }
+  #cut { position: relative; overflow: hidden; background: #fff; border-color: #f0b4ae; color: var(--rojo); font-size: 13px; }
+  #cut:hover { color: var(--rojo); border-color: var(--rojo); }
+  #cut .fill { position: absolute; inset: 0; width: 0; background: #d92d2040; }
+  #cut span { position: relative; }
+  #landAll { font-size: 16px; padding: 9px 20px; }
+  #landAll small { font-weight: 400; font-size: 12px; margin-left: 8px; }
+  .tabswarn { background: #fff4e0; color: #7a4a00; border-bottom: 1px solid #f1d29a; padding: 6px 16px; font-weight: 600; }
+
+  /* ---- dos mitades: flota (izquierda) y vista desde arriba (derecha) ---- */
+  header { grid-row: 1; } .tabswarn { grid-row: 2; }
+  main { grid-row: 3; display: grid; grid-template-columns: minmax(540px, 1fr) minmax(0, 1fr); min-height: 0; }
+  .mitad { display: flex; flex-direction: column; min-height: 0; padding: 12px 16px; }
+  .mitad + .mitad { border-left: 1px solid var(--marco); }
+  h2 { font-size: 13px; font-weight: 600; color: var(--apagado); margin: 0 0 8px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .toolbar .sel { color: var(--apagado); font-size: 13px; margin: 0 4px; }
+  .sep { width: 1px; height: 24px; background: var(--marco); margin: 0 4px; }
+
+  /* tabla de drones */
+  .cols, .card { display: grid; grid-template-columns: 18px minmax(112px, 1.3fr) 108px minmax(84px, .8fr) minmax(104px, 1fr) 92px;
+                 column-gap: 10px; align-items: center; }
+  .cols { font-size: 12px; color: var(--apagado); padding: 0 8px 4px; border-bottom: 1px solid var(--marco); }
+  #grid { flex: none; max-height: 46%; overflow-y: auto; }
+  .card { padding: 7px 8px; border-bottom: 1px solid var(--marco); cursor: pointer; user-select: none; border-left: 3px solid transparent; }
+  .card:hover { background: var(--relleno); }
+  .card.selected:hover { background: #dfeafb; }
+  .card.selected { background: var(--selec); border-left-color: var(--cian); }
+  .card .check { width: 15px; height: 15px; border: 1.5px solid var(--marco2); border-radius: 2px; background: #fff; display: grid; place-items: center; }
+  .card.selected .check { background: var(--cian); border-color: var(--cian); }
+  .card.selected .check::after { content: ""; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
+  .card .who { min-width: 0; }
+  .card .name { font-weight: 600; font-size: 15px; display: flex; align-items: center; gap: 6px; }
+  .card .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .rename { background: none; border: none; padding: 0 3px; color: var(--apagado); font-size: 13px; }
+  .card .addr { color: var(--apagado); font: 11.5px var(--estrecha); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .status .dot { background: currentColor; }
+  .status.ok { color: var(--texto); } .status.fly { color: var(--verde); } .status.warn { color: var(--ambar); }
+  .status.bad { color: var(--rojo); } .status.off { color: var(--apagado); }
+  .status.pulse .dot { animation: pulse 1s steps(2) infinite; }
+  @keyframes pulse { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .status.pulse .dot { animation: none; } }
+  .err { color: var(--rojo); font-size: 11.5px; font-weight: 400; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .battery { flex: 1; height: 6px; background: var(--marco); border-radius: 3px; overflow: hidden; }
+  .battery > div { height: 100%; }
+  .pct { width: 38px; text-align: right; font-weight: 600; }
+  .signal { display: inline-flex; gap: 2px; align-items: flex-end; height: 13px; margin-left: auto; flex: none; }
+  .signal i { width: 3px; background: var(--marco); }
+  .signal i.on { background: var(--texto); }
+  .tag { font: 13px var(--estrecha); color: var(--apagado); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tag b { color: var(--texto); font-weight: 600; }
+  .tag .rumbo { margin-left: 10px; color: var(--texto); }
+  .tag .rumbo i { display: inline-block; font-style: normal; margin-right: 3px; }
+  .tag.off b { color: var(--ambar); }
+  .card .actions button { width: 100%; padding: 4px 4px; font-size: 12.5px; }
+  .empty { padding: 26px 10px; color: var(--apagado); border-bottom: 1px solid var(--marco); }
+  .empty b { color: var(--texto); display: block; font-size: 16px; margin-bottom: 2px; }
+
+  /* registro: ocupa lo que sobra de la mitad izquierda */
+  .registro { flex: 1; min-height: 90px; display: flex; flex-direction: column; margin-top: 14px; }
+  #log { flex: 1; overflow-y: auto; border: 1px solid var(--marco); background: var(--relleno); border-radius: 3px; padding: 4px 10px; font: 12.5px/1.45 var(--estrecha); }
+  #log div { padding: 2px 0; overflow-wrap: anywhere; }
+  #log .t { color: var(--apagado); margin-right: 10px; }
+  #log .ok { color: var(--verde); } #log .aviso { color: var(--ambar); } #log .error { color: var(--rojo); }
+
+  /* vista desde arriba */
+  .vista { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(200px, 1fr); gap: 14px; }
+  .plano { position: relative; min-height: 0; }
+  #mapa { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .lado { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .video { background: var(--relleno); border: 1px solid var(--marco); border-radius: 3px; overflow: hidden; aspect-ratio: 16 / 9; display: grid; place-items: center;
+           color: var(--apagado); font-size: 13px; text-align: center; padding: 8px; }
+  .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #camInfo { font: 13px var(--estrecha); color: var(--apagado); }
+  .leyenda { font-size: 12.5px; color: var(--apagado); line-height: 1.6; }
+  .leyenda i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; }
+
+  /* ventana de despegue */
+  .modal-bg { position: fixed; inset: 0; background: #15191e66; display: none; place-items: center; z-index: 20; }
+  .modal-bg.open { display: grid; }
+  .modal { background: #fff; border: 1px solid var(--marco2); border-top: 3px solid var(--verde); border-radius: 3px; box-shadow: 0 12px 40px #15191e33; width: min(540px, 94vw);
+           max-height: calc(100vh - 32px); overflow-y: auto; padding: 18px 20px; }
+  .modal h3 { margin: 0 0 2px; font-size: 20px; font-weight: 600; }
+  .modal .sub { color: var(--apagado); margin-bottom: 10px; }
+  .modal label { display: flex; gap: 10px; align-items: flex-start; padding: 5px 0; cursor: pointer; }
+  .modal input[type=checkbox], .modal input[type=radio] { width: 16px; height: 16px; margin-top: 2px; accent-color: var(--verde); }
+  .modal .box { border: 1px solid var(--marco); padding: 6px 12px; margin: 8px 0; }
+  .modal .problems { color: var(--rojo); background: #fdeceb; border: 1px solid #f0b4ae; padding: 8px 12px; margin: 8px 0; }
+  .modal .buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; }
+  .list { font-size: 13px; color: var(--apagado); }
+
+  /* en pantallas estrechas se apila y entonces sí hay desplazamiento */
+  @media (max-width: 1100px) {
+    body { overflow: auto; display: block; }
+    main { grid-template-columns: 1fr; }
+    .mitad + .mitad { border-left: 0; border-top: 1px solid var(--marco); }
+    #grid { max-height: none; }
+    .registro { height: 260px; flex: none; }
+    .vista { grid-template-columns: 1fr; }
+    .plano { height: 440px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Enjambre Mambo</h1>
+  <span id="mode">Real</span>
+  <div class="lectura" title="Drones conectados en tierra y en el aire">
+    <span class="t">En tierra <b id="nTierra">0</b></span><span class="a" id="duoAire">En el aire <b id="nAire">0</b></span>
+  </div>
+  <span class="server"><span id="srvDot" class="dot"></span><span id="srvTxt">Conectado al servidor</span></span>
+  <div class="spacer"></div>
+  <button id="cut" title="Mantén pulsado 1 segundo: corta los motores y los drones caen"><div class="fill"></div><span>Cortar motores (mantener 1 s)</span></button>
+  <button id="landAll" class="danger" title="También con la barra espaciadora">Aterrizar todos<small>espacio</small></button>
+</header>
+
+<div id="tabsWarn" class="tabswarn" style="display:none"></div>
+<main>
+  <section class="mitad">
+    <div class="toolbar">
+      <button id="scan">Buscar drones</button>
+      <div class="sep"></div>
+      <button id="selAll">Todos</button>
+      <button id="selNone">Ninguno</button>
+      <span class="sel" id="selCount">0 seleccionados</span>
+      <div class="sep"></div>
+      <button id="connect">Conectar</button>
+      <button id="calib" title="Con los drones en el suelo, sobre una superficie plana: les enseña qué es estar nivelado. Hazlo antes de volar si se desplazan solos.">Calibrar</button>
+      <button id="takeoff" class="go">Despegar…</button>
+      <button id="land">Aterrizar</button>
+      <button id="turnL" title="Girar 90° a la izquierda">↺ 90°</button>
+      <button id="turnR" title="Girar 90° a la derecha">↻ 90°</button>
+      <button id="disconnect">Desconectar</button>
+    </div>
+    <div class="cols"><span></span><span>Dron</span><span>Estado</span><span>Batería</span><span>Posición en cm</span><span></span></div>
+    <div id="grid"></div>
+    <div class="registro">
+      <h2>Registro</h2>
+      <div id="log"></div>
+    </div>
+  </section>
+
+  <section class="mitad">
+    <div class="toolbar">
+      <button id="camBuscar">Buscar cámaras</button>
+      <select id="camSel"><option value="">Elige una cámara…</option></select>
+      <button id="camOn">Iniciar cámara</button>
+      <button id="camOff">Detener</button>
+      <button id="camFoto" title="Guarda la imagen tal como llega de la cámara en la carpeta registros">Guardar foto</button>
+    </div>
+    <div class="vista">
+      <div class="plano"><canvas id="mapa"></canvas></div>
+      <div class="lado">
+        <div class="video" id="video"><span>Cámara apagada.<br>Pulsa «Buscar cámaras», elige el iPhone (Camo) y «Iniciar cámara».</span></div>
+        <div id="camInfo"></div>
+        <div class="leyenda">
+          Vista desde arriba. Cuadrícula de 50 cm; la línea más marcada, cada metro. El recuadro azul es lo que ve la cámara.<br>
+          <i style="background:var(--texto)"></i>En tierra<br>
+          <i style="background:var(--verde)"></i>En el aire<br>
+          <i style="background:var(--ambar)"></i>Despegando o aterrizando<br>
+          <i style="border:1px solid var(--apagado)"></i>Etiqueta sin dron asociado<br>
+          La flecha apunta hacia donde mira el dron. «Dron N» lleva la etiqueta N.
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="modal-bg" id="modal">
+  <div class="modal">
+    <h3 id="mTitle">Despegar</h3>
+    <div class="sub" id="mSub"></div>
+    <div class="list" id="mList"></div>
+    <div class="problems" id="mProblems" style="display:none"></div>
+    <div class="box">
+      <label><input type="radio" name="mode" value="test" checked>
+        <span>Vuelo de prueba: se mantienen <input type="number" id="mSecs" value="5" min="1" max="60"> s y aterrizan solos</span></label>
+      <label><input type="radio" name="mode" value="stay"><span>Quedarse en el aire hasta que pulse Aterrizar</span></label>
+    </div>
+    <div class="box" id="mChecks">
+      <label><input type="checkbox"> <span>Interior con al menos 3×3 m despejados y nadie cerca</span></label>
+      <label><input type="checkbox"> <span>Suelo con dibujo y buena luz (el Mambo se guía con la cámara de abajo)</span></label>
+      <label><input type="checkbox"> <span>Unos 2 m entre drones y protectores de hélices puestos</span></label>
+      <label><input type="checkbox"> <span>Sé que la barra espaciadora aterriza todos</span></label>
+    </div>
+    <div class="buttons">
+      <button id="mCancel">Cancelar</button>
+      <button id="mGo" class="go" disabled>Despegar</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const PAGINA = Math.random().toString(36).slice(2, 10);   // id de esta pestaña
+const sel = new Set();
+let state = { drones: [], buscando: false, bateria_minima: 20, simulado: false };
+let lastLog = 0;
+let online = true;
+let renaming = null;
+
+async function api(path, body) {
+  let res;
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    res = await r.json();
+    if (!r.ok && res.ok !== false) res = { ok: false, error: "error " + r.status };
+  } catch (e) { res = { ok: false, error: "Sin conexión con el servidor" }; }
+  // ninguna orden falla en silencio: si el servidor la rechaza, se ve en rojo en el registro
+  if (res && res.ok === false && path !== "/api/comprobar") {
+    addLog([{ id: 0, t: new Date().toTimeString().slice(0, 8), nivel: "error", texto: "Orden no realizada: " + (res.error || "error desconocido") }]);
+  }
+  return res;
+}
+
+function selected() { return [...sel].filter(a => state.drones.some(d => d.address === a)); }
+function droneName(d) { return d.label || d.name || d.address; }
+
+function statusOf(d) {
+  if (d.estado === "conectando") return ["Conectando…", "warn pulse"];
+  if (d.estado === "error") return ["Error", "bad"];
+  if (d.estado !== "conectado") return ["Desconectado", "off"];
+  switch (d.vuelo) {
+    case "landed": return ["En tierra", "ok"];
+    case "takingoff": return ["Despegando", "warn pulse"];
+    case "hovering": return ["En el aire", "fly"];
+    case "flying": return ["Volando", "fly"];
+    case "landing": return ["Aterrizando", "warn pulse"];
+    case "emergency": return ["Emergencia", "bad"];
+    default: return ["Conectado", "ok"];
+  }
+}
+
+function signal(rssi) {
+  const n = rssi == null ? 0 : rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : 1;
+  return '<span class="signal" title="' + (rssi == null ? "sin dato" : rssi + " dBm") + '">' +
+    [5, 8, 11, 14].map((h, i) => '<i style="height:' + h + 'px" class="' + (i < n ? "on" : "") + '"></i>').join("") + "</span>";
+}
+
+function battery(d) {
+  if (d.bateria == null) return '<div class="battery"></div><span class="pct" style="color:var(--muted)">—</span>';
+  const b = d.bateria, low = b < state.bateria_minima;
+  const color = low ? "var(--rojo)" : b < 50 ? "var(--ambar)" : "var(--verde)";
+  return '<div class="battery" title="' + (low ? "Batería por debajo del mínimo para despegar" : "") + '"><div style="width:' + b + '%;background:' + color + '"></div></div>' +
+         '<span class="pct" style="color:' + color + '">' + b + "%</span>";
+}
+
+function tagHtml(d) {
+  const cam = state.camara || {};
+  if (d.etiqueta == null) return '<div class="tag" title="Ponle de nombre «Dron N» para asociarle la etiqueta N">Sin etiqueta</div>';
+  if (!cam.activa) return '<div class="tag">Etiqueta ' + d.etiqueta + '</div>';
+  if (!d.pos) return '<div class="tag off">Etiqueta ' + d.etiqueta + ': <b>no se ve</b></div>';
+  const n = (v) => String(Math.round(v) || 0).replace("-", "−");
+  return '<div class="tag" title="Etiqueta ' + d.etiqueta + '">x <b>' + n(d.pos.x) + '</b>  y <b>' + n(d.pos.y) +
+         '</b><span class="rumbo" title="Hacia dónde mira"><i style="transform:rotate(' + d.pos.rumbo.toFixed(0) + 'deg)">↑</i>' +
+         d.pos.rumbo.toFixed(0) + '°</span></div>';
+}
+
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+function render() {
+  if (renaming) return;               // no pisar el campo mientras se escribe un nombre
+  const g = $("#grid");
+  if (!state.drones.length) {
+    g.innerHTML = '<div class="empty"><b>' + (state.buscando ? "Buscando drones…" : "Ningún dron todavía") + "</b>" +
+      (state.buscando ? "Espera unos segundos." : "Enciende los Mambo (sin conectarlos al móvil) y pulsa «Buscar drones».") + "</div>";
+  } else {
+    g.innerHTML = state.drones.map(d => {
+      const [txt, cls] = statusOf(d);
+      const connected = d.estado === "conectado" || d.estado === "conectando";
+      return '<div class="card st-' + cls.split(" ")[0] + (sel.has(d.address) ? " selected" : "") + '" data-a="' + esc(d.address) + '">' +
+        '<span class="check"></span>' +
+        '<div class="who"><div class="name"><span>' + esc(droneName(d)) + "</span>" +
+        '<button class="rename" data-act="rename" title="Cambiar nombre">✎</button>' + signal(d.rssi) + "</div>" +
+        '<div class="addr">' + esc(d.address) + (d.label ? "  " + esc(d.name) : "") + "</div></div>" +
+        '<div><span class="status ' + cls + '"><span class="dot"></span>' + txt + "</span>" +
+        (d.error && d.estado === "error" ? '<div class="err" title="' + esc(d.error) + '">' + esc(d.error).slice(0, 60) + "</div>" : "") + "</div>" +
+        '<div class="row">' + battery(d) + "</div>" +
+        tagHtml(d) +
+        '<div class="actions">' + (connected
+          ? '<button data-act="disconnect">Desconectar</button>'
+          : '<button data-act="connect">Conectar</button>') + "</div></div>";
+    }).join("");
+  }
+  const s = selected();
+  $("#selCount").textContent = s.length + (s.length === 1 ? " seleccionado" : " seleccionados");
+  const sd = state.drones.filter(d => sel.has(d.address));
+  const anyConn = sd.some(d => d.estado === "conectado");
+  const anyFly = sd.some(d => ["takingoff", "hovering", "flying"].includes(d.vuelo));
+  $("#connect").disabled = !sd.some(d => d.estado === "desconectado" || d.estado === "error");
+  $("#takeoff").disabled = !anyConn;
+  $("#calib").disabled = !sd.some(d => d.estado === "conectado" && d.vuelo === "landed");
+  $("#land").disabled = !anyConn;
+  $("#turnL").disabled = $("#turnR").disabled = !anyFly;
+  $("#disconnect").disabled = !sd.some(d => d.estado !== "desconectado");
+  $("#scan").disabled = state.buscando;
+  $("#scan").textContent = state.buscando ? "Buscando…" : "Buscar drones";
+  const tabs = state.pestanas || 1;
+  $("#tabsWarn").style.display = tabs > 1 ? "block" : "none";
+  $("#tabsWarn").textContent = "⚠ Hay " + tabs + " pestañas del panel abiertas. Cierra las que sobren y deja solo una: " +
+    "mientras quede alguna abierta, el panel no hace aterrizar los drones al cerrar las demás.";
+  renderCam();
+  $("#mode").textContent = state.simulado ? "Simulado" : "Real";
+  const enAire = state.drones.filter(d => ["takingoff", "hovering", "flying", "landing"].includes(d.vuelo)).length;
+  const enTierra = state.drones.filter(d => d.vuelo === "landed").length;
+  $("#nTierra").textContent = enTierra; $("#nAire").textContent = enAire;
+  $("#duoAire").classList.toggle("on", enAire > 0);
+  $("#mode").className = state.simulado ? "sim" : "";
+}
+
+let camVideoOn = false;
+function renderCam() {
+  const cam = state.camara || {};
+  const info = $("#camInfo");
+  if (cam.activa) {
+    info.textContent = (cam.resolucion || "") + ", " + (cam.fps || 0) + " img/s, " + (cam.etiquetas || []).filter(e => e.edad < 0.5).length +
+      " etiquetas visibles" + (cam.zona_cm ? ", zona de " + (cam.zona_cm[0] / 100).toFixed(1) + " × " + (cam.zona_cm[1] / 100).toFixed(1) + " m" : "");
+  } else {
+    info.textContent = cam.error ? cam.error : "";
+  }
+  $("#camOn").disabled = !!cam.activa;
+  $("#camOff").disabled = !cam.activa;
+  $("#camFoto").disabled = !cam.activa;
+  if (cam.activa && !camVideoOn) {
+    $("#video").innerHTML = '<img alt="cámara" onerror="camVideoOn=false" src="/api/camara.mjpg?t=' + Date.now() + '">';
+    camVideoOn = true;
+  } else if (!cam.activa && camVideoOn) {
+    $("#video").innerHTML = "<span>Cámara apagada.</span>";
+    camVideoOn = false;
+  }
+  dibujarMapa(cam);
+}
+
+function dibujarMapa(cam) {
+  // vista desde arriba como un plano: cuadrícula de 50 cm, línea marcada cada metro, origen en el centro de la imagen
+  const cv = $("#mapa"), g = cv.getContext("2d");
+  const caja = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const W = Math.max(50, caja.width), H = Math.max(50, caja.height);
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const M = 52;                                     // margen para las cotas
+  const zw = cam.zona_cm ? cam.zona_cm[0] : 300, zh = cam.zona_cm ? cam.zona_cm[1] : 300;
+  const k = Math.min((W - 2 * M) / Math.max(zw, 100), (H - 2 * M) / Math.max(zh, 100)) * 0.94;   // px por cm
+  const cx = W / 2, cy = H / 2;
+  const x0 = M, y0 = 4, x1 = W - 4, y1 = H - M + 4;
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = "#fafbfc"; g.fillRect(x0, y0, x1 - x0, y1 - y0);
+  g.font = "12px Bahnschrift, Segoe UI, sans-serif"; g.fillStyle = "#6b7480";
+  const paso = 50;
+  const cota = (m) => (m === 0 ? "0" : (m > 0 ? "" : "−") + String(Math.abs(m)).replace(".", ",")) + " m";
+  const nx = Math.ceil(Math.max(cx - x0, x1 - cx) / (paso * k)), ny = Math.ceil(Math.max(cy - y0, y1 - cy) / (paso * k));
+  for (let i = -nx; i <= nx; i++) {
+    const x = cx + i * paso * k, metro = i % 2 === 0;
+    g.strokeStyle = i === 0 ? "#9aa3ad" : metro ? "#d3d8de" : "#eceff2"; g.lineWidth = i === 0 ? 1.5 : 1;
+    if (x < x0 || x > x1) continue;
+    g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke();
+    if (metro || paso * k > 46) { g.textAlign = "center"; g.fillText(cota(i / 2), x, y1 + 17); }
+  }
+  for (let j = -ny; j <= ny; j++) {
+    const y = cy + j * paso * k, metro = j % 2 === 0;
+    g.strokeStyle = j === 0 ? "#9aa3ad" : metro ? "#d3d8de" : "#eceff2"; g.lineWidth = j === 0 ? 1.5 : 1;
+    if (y < y0 || y > y1) continue;
+    g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+    if (metro || paso * k > 30) { g.textAlign = "right"; g.fillText(cota(-j / 2), x0 - 6, y + 4); }
+  }
+  g.strokeStyle = "#cdd3da"; g.lineWidth = 1; g.strokeRect(x0 + .5, y0 + .5, x1 - x0 - 1, y1 - y0 - 1);
+  if (cam.zona_cm) {                               // lo que ve la cámara
+    g.strokeStyle = "#1f6fd1"; g.setLineDash([6, 5]);
+    g.strokeRect(cx - zw / 2 * k, cy - zh / 2 * k, zw * k, zh * k);
+    g.setLineDash([]);
+  }
+  const porEtiqueta = {};
+  for (const d of state.drones || []) if (d.etiqueta != null) porEtiqueta[d.etiqueta] = d;
+  g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0, y1 - y0); g.clip();
+  g.font = "600 13px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
+  for (const e of cam.etiquetas || []) {
+    const d = porEtiqueta[e.id];
+    const v = d && d.vuelo;
+    const color = !d ? "#8b96a3" : ["hovering", "flying"].includes(v) ? "#0e9f50"
+                : ["takingoff", "landing"].includes(v) ? "#c27700" : v === "emergency" ? "#d92d20" : "#15191e";
+    const x = cx + e.x * k, y = cy - e.y * k, r = e.rumbo * Math.PI / 180;
+    g.globalAlpha = e.edad > 0.5 ? 0.35 : 1;
+    g.save(); g.translate(x, y); g.rotate(r);
+    g.beginPath(); g.moveTo(0, -14); g.lineTo(9, 9); g.lineTo(0, 4); g.lineTo(-9, 9); g.closePath();
+    if (d) { g.fillStyle = color; g.fill(); } else { g.strokeStyle = color; g.lineWidth = 2; g.stroke(); }
+    g.restore();
+    g.fillStyle = color;
+    g.fillText(d ? (d.label || d.name) : "Etiqueta " + e.id, x, y + 26);
+    g.globalAlpha = 1;
+  }
+  g.restore();
+  if (!cam.activa) {
+    g.fillStyle = "#6b7480"; g.font = "14px Bahnschrift, Segoe UI, sans-serif"; g.textAlign = "center";
+    g.fillText("Cámara apagada: sin posiciones", cx, y0 + 24);
+  }
+}
+
+$("#camBuscar").onclick = async () => {
+  $("#camBuscar").disabled = true; $("#camBuscar").textContent = "Buscando…";
+  try {
+    const r = await fetch("/api/camara/fuentes", { cache: "no-store" });
+    const data = await r.json();
+    if (!data.ok) { addLog([{ id: 0, t: new Date().toTimeString().slice(0, 8), nivel: "error", texto: "Orden no realizada: " + data.error }]); return; }
+    const sel = $("#camSel");
+    sel.innerHTML = data.fuentes.length ? "" : '<option value="">No se ha encontrado ninguna cámara</option>';
+    for (const f of data.fuentes) { const o = document.createElement("option"); o.value = f.valor; o.textContent = f.texto; sel.appendChild(o); }
+  } finally { $("#camBuscar").disabled = false; $("#camBuscar").textContent = "Buscar cámaras"; }
+};
+$("#camOn").onclick = () => api("/api/camara/iniciar", { fuente: $("#camSel").value });
+$("#camOff").onclick = () => api("/api/camara/detener", {});
+$("#camFoto").onclick = () => api("/api/camara/foto", {});
+
+function addLog(entries) {
+  const box = $("#log");
+  for (const e of entries) {
+    const div = document.createElement("div");
+    div.className = e.nivel;
+    div.innerHTML = '<span class="t">' + e.t + "</span>" + esc(e.texto);
+    box.prepend(div);
+    lastLog = Math.max(lastLog, e.id);
+  }
+  while (box.children.length > 300) box.lastChild.remove();
+}
+
+async function poll() {
+  try {
+    const r = await fetch("/api/estado?desde=" + lastLog + "&pagina=" + PAGINA, { cache: "no-store" });
+    const data = await r.json();
+    addLog(data.log || []);
+    delete data.log;
+    // si el panel se ha reiniciado (posible versión nueva), recarga la página para usarla
+    if (state.arranque && data.arranque && data.arranque !== state.arranque) { location.reload(); return; }
+    state = data;
+    setOnline(true);
+    render();
+  } catch (e) { setOnline(false); }
+  setTimeout(poll, 500);
+}
+
+function setOnline(v) {
+  if (v === online) return;
+  online = v;
+  $("#srvDot").className = "dot" + (v ? "" : " off");
+  $("#srvTxt").textContent = v ? "Conectado al servidor" : "Sin conexión con el servidor: ¿se ha cerrado la ventana del panel?";
+}
+
+// ---- tarjetas ----
+$("#grid").addEventListener("click", async (ev) => {
+  const card = ev.target.closest(".card");
+  if (!card) return;
+  const a = card.dataset.a;
+  const act = ev.target.closest("[data-act]")?.dataset.act;
+  if (act === "connect") return api("/api/conectar", { drones: [a] });
+  if (act === "disconnect") return api("/api/desconectar", { drones: [a] });
+  if (act === "rename") return startRename(card, a);
+  if (act === "comp") {
+    const b = ev.target.closest("[data-act]");
+    return api("/api/compensacion", { address: a, eje: b.dataset.eje, delta: parseInt(b.dataset.d, 10) });
+  }
+  if (ev.target.tagName === "INPUT") return;
+  sel.has(a) ? sel.delete(a) : sel.add(a);
+  render();
+});
+
+function startRename(card, a) {
+  const d = state.drones.find(x => x.address === a);
+  renaming = a;
+  const span = card.querySelector(".name > span");
+  span.innerHTML = '<input type="text" maxlength="30" style="width:100%" value="' + esc(d.label || "") + '" placeholder="Ej.: Dron 1">';
+  const inp = span.querySelector("input");
+  inp.focus();
+  const done = async (save) => {
+    if (renaming !== a) return;
+    renaming = null;
+    if (save) await api("/api/etiqueta", { address: a, etiqueta: inp.value });
+    render();
+  };
+  inp.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") done(true); if (e.key === "Escape") done(false); });
+  inp.addEventListener("blur", () => done(true));
+}
+
+// ---- barra de acciones ----
+$("#scan").onclick = () => api("/api/buscar", { segundos: 8 });
+$("#selAll").onclick = () => { state.drones.forEach(d => sel.add(d.address)); render(); };
+$("#selNone").onclick = () => { sel.clear(); render(); };
+$("#connect").onclick = () => api("/api/conectar", { drones: selected() });
+$("#calib").onclick = () => api("/api/calibrar", { drones: selected() });
+$("#disconnect").onclick = () => api("/api/desconectar", { drones: selected() });
+$("#land").onclick = () => api("/api/aterrizar", { drones: selected() });
+$("#turnL").onclick = () => api("/api/girar", { drones: selected(), grados: -90 });
+$("#turnR").onclick = () => api("/api/girar", { drones: selected(), grados: 90 });
+$("#landAll").onclick = () => api("/api/aterrizar", { todos: true });
+
+// ---- corte de motores: mantener pulsado 1 s ----
+(() => {
+  const b = $("#cut"), fill = b.querySelector(".fill");
+  let t0 = null, raf = null;
+  const reset = () => { t0 = null; cancelAnimationFrame(raf); fill.style.width = "0"; };
+  const step = () => {
+    const p = Math.min(1, (performance.now() - t0) / 1000);
+    fill.style.width = (p * 100) + "%";
+    if (p >= 1) { reset(); api("/api/cortar_motores", {}); return; }
+    raf = requestAnimationFrame(step);
+  };
+  b.addEventListener("pointerdown", () => { t0 = performance.now(); step(); });
+  ["pointerup", "pointerleave", "pointercancel"].forEach(e => b.addEventListener(e, reset));
+})();
+
+// ---- despegue con lista de comprobación ----
+const modal = $("#modal");
+const checks = () => [...document.querySelectorAll("#mChecks input")];
+function updateGo() { $("#mGo").disabled = !checks().every(c => c.checked) || $("#mProblems").style.display !== "none"; }
+checks().forEach(c => c.addEventListener("change", updateGo));
+
+$("#takeoff").onclick = async () => {
+  const s = selected();
+  const sd = state.drones.filter(d => sel.has(d.address));
+  $("#mTitle").textContent = "Despegar " + s.length + (s.length === 1 ? " dron" : " drones");
+  $("#mSub").textContent = "Revisa la zona antes de despegar.";
+  $("#mList").textContent = sd.map(d => droneName(d) + (d.bateria != null ? " (" + d.bateria + "%)" : "")).join(" · ");
+  const r = await api("/api/comprobar", { drones: s });
+  const probs = r.problemas || (r.ok ? [] : [r.error]);
+  $("#mProblems").style.display = probs.length ? "block" : "none";
+  $("#mProblems").innerHTML = probs.length ? "<b>No se puede despegar:</b><br>" + probs.map(esc).join("<br>") : "";
+  checks().forEach(c => c.checked = false);
+  updateGo();
+  modal.classList.add("open");
+};
+$("#mCancel").onclick = () => modal.classList.remove("open");
+$("#mGo").onclick = async () => {
+  const mode = document.querySelector("input[name=mode]:checked").value;
+  const secs = Math.max(1, Math.min(60, parseInt($("#mSecs").value || "5", 10)));
+  modal.classList.remove("open");
+  await api("/api/despegar", { drones: selected(), segundos: mode === "test" ? secs : null });
+};
+
+// ---- teclado: espacio = aterrizar todos; Esc = cerrar ventana ----
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (t.tagName === "INPUT" && (t.type === "text" || t.type === "number")) return;
+  if (modal.classList.contains("open") && t.tagName === "INPUT") return;   // marcar casillas con espacio
+  if (e.code === "Space") { e.preventDefault(); api("/api/aterrizar", { todos: true }); }
+  if (e.key === "Escape") modal.classList.remove("open");
+});
+// que el espacio nunca "pulse" el último botón usado
+document.addEventListener("keyup", (e) => { if (e.code === "Space" && e.target.tagName === "BUTTON") e.preventDefault(); });
+document.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) b.blur(); });
+
+window.addEventListener("resize", () => dibujarMapa(state.camara || {}));
+poll();
+</script>
+</body>
+</html>
