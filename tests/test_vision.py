@@ -33,3 +33,24 @@ def test_ignora_numeros_no_impresos():
     ok, frame = f.leer()
     etiquetas, _ = detectar(frame, _detector())
     assert [e["id"] for e in etiquetas] == [3]
+
+
+def test_estima_si_la_camara_esta_torcida():
+    import math
+    from pyparrot.panel.vision import estimar_inclinacion
+    H, f = 250.0, 1000.0
+    def etiquetas(tx, ty):
+        res = []
+        for x, y in [(-40, -40), (40, -40), (-40, 40), (40, 40)]:
+            # profundidad de un punto del suelo con la cámara mirando tx° hacia +x y ty° hacia +y
+            z = H * math.cos(math.radians(tx)) * math.cos(math.radians(ty)) + x * math.sin(math.radians(tx)) + y * math.sin(math.radians(ty))
+            res.append({"x": x, "y": y, "lado_px": f * 5.0 / z})
+        return res
+    r = estimar_inclinacion(etiquetas(0, 0))
+    assert abs(r["x"]) < 0.3 and abs(r["y"]) < 0.3
+    r = estimar_inclinacion(etiquetas(5, -3))
+    assert abs(r["x"] - 5) < 0.7 and abs(r["y"] + 3) < 0.7
+    # dos etiquetas en fila horizontal: solo se puede medir el eje x
+    r = estimar_inclinacion(etiquetas(4, 0)[:2])
+    assert r["y"] is None and abs(r["x"] - 4) < 0.7
+    assert estimar_inclinacion(etiquetas(0, 0)[:1]) is None

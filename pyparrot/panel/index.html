@@ -130,6 +130,10 @@
            color: var(--apagado); font-size: 13px; text-align: center; padding: 8px; }
   .video img { width: 100%; height: 100%; object-fit: contain; display: block; }
   #camInfo { font: 13px var(--estrecha); color: var(--apagado); }
+  #nivel { font-size: 13px; padding: 7px 10px; border: 1px solid var(--marco); border-radius: 3px; background: var(--relleno); }
+  #nivel b { display: block; font-size: 14px; }
+  #nivel.recta { border-color: #b7dfc6; background: #edf8f1; } #nivel.recta b { color: var(--verde); }
+  #nivel.torcida { border-color: #f1d29a; background: #fff6e5; } #nivel.torcida b { color: var(--ambar); }
   .leyenda { font-size: 12.5px; color: var(--apagado); line-height: 1.6; }
   .leyenda i { display: inline-block; width: 9px; height: 9px; margin-right: 6px; }
 
@@ -216,8 +220,9 @@
       <div class="lado">
         <div class="video" id="video"><span>Cámara apagada.<br>Pulsa «Buscar cámaras», elige el iPhone (Camo) y «Iniciar cámara».</span></div>
         <div id="camInfo"></div>
+        <div id="nivel" style="display:none"></div>
         <div class="leyenda">
-          Vista desde arriba. Cuadrícula de 50 cm; la línea más marcada, cada metro. El recuadro azul es lo que ve la cámara.<br>
+          Vista desde arriba. Cuadrícula de 50 cm; la línea más marcada, cada metro. El recuadro azul es lo que ve la cámara; la cruz azul del vídeo es el 0,0.<br>
           <i style="background:var(--texto)"></i>En tierra<br>
           <i style="background:var(--verde)"></i>En el aire<br>
           <i style="background:var(--ambar)"></i>Despegando o aterrizando<br>
@@ -392,6 +397,7 @@ function renderCam() {
   } else {
     info.textContent = cam.error ? cam.error : "";
   }
+  renderNivel(cam);
   $("#camOn").disabled = !!cam.activa;
   $("#camOff").disabled = !cam.activa;
   $("#camFoto").disabled = !cam.activa;
@@ -408,6 +414,34 @@ function renderCam() {
     camVideoOn = false;
   }
   dibujarMapa(cam);
+}
+
+function renderNivel(cam) {
+  const el = $("#nivel");
+  if (!cam.activa) { el.style.display = "none"; return; }
+  el.style.display = "block";
+  const inc = cam.inclinacion;
+  if (!inc) {
+    el.className = "";
+    el.innerHTML = "<b>¿Está recta la cámara?</b>Pon 3 o 4 etiquetas en el suelo, separadas (por ejemplo, en las esquinas del cuadrado de 80 cm), y aquí verás si está torcida.";
+    return;
+  }
+  const g = (v) => Math.abs(v).toFixed(1).replace(".", ",") + "°";
+  const partes = [], ok = [];
+  if (inc.x != null) (Math.abs(inc.x) < 2 ? ok : partes).push(Math.abs(inc.x) < 2 ? "izquierda-derecha " + g(inc.x) :
+      "mira " + g(inc.x) + " hacia la " + (inc.x > 0 ? "derecha" : "izquierda") + " de la imagen");
+  if (inc.y != null) (Math.abs(inc.y) < 2 ? ok : partes).push(Math.abs(inc.y) < 2 ? "arriba-abajo " + g(inc.y) :
+      "mira " + g(inc.y) + " hacia " + (inc.y > 0 ? "arriba" : "abajo") + " de la imagen");
+  const falta = inc.x == null ? "Para medir izquierda-derecha, separa etiquetas en ese sentido. " :
+                inc.y == null ? "Para medir arriba-abajo, separa etiquetas en ese sentido. " : "";
+  if (partes.length) {
+    el.className = "torcida";
+    el.innerHTML = "<b>Cámara algo torcida</b>" + partes.join("; ") + ". Ve calzando poco a poco hasta que baje de 2°. " + falta +
+      '<span style="color:var(--apagado)">(' + inc.n + " etiquetas en el suelo)</span>";
+  } else {
+    el.className = "recta";
+    el.innerHTML = "<b>Cámara recta</b>" + ok.join(", ") + ". " + falta + '<span style="color:var(--apagado)">(' + inc.n + " etiquetas en el suelo)</span>";
+  }
 }
 
 function dibujarMapa(cam) {

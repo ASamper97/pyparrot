@@ -75,11 +75,42 @@ def detectar(frame, detector, lado_cm=LADO_ETIQUETA_CM, ids_validos=IDS_VALIDOS)
     return etiquetas, cm_por_px
 
 
+def estimar_inclinacion(etiquetas, altura_cm=250.0, separacion_min_cm=15.0):
+    """
+    Con varias etiquetas EN EL SUELO, estima cuánto está inclinada la cámara.
+    Si la cámara mira recta hacia abajo, todas las etiquetas se ven del mismo tamaño. Si está
+    inclinada, las del lado hacia el que mira quedan más lejos y se ven más pequeñas.
+    La distancia de cada una es proporcional a 1/tamaño; se ajusta un plano distancia = a + bx·x + by·y
+    y la pendiente da el ángulo. Devuelve {"x": grados o None, "y": grados o None, "n": etiquetas}:
+    x > 0 = la cámara mira hacia la derecha de la imagen; y > 0 = hacia arriba de la imagen.
+    """
+    if len(etiquetas) < 2:
+        return None
+    xs = np.array([e["x"] for e in etiquetas], float)
+    ys = np.array([e["y"] for e in etiquetas], float)
+    inv = np.array([1.0 / e["lado_px"] for e in etiquetas], float)
+    z = altura_cm * inv / inv.mean()
+    columnas, ejes = [np.ones_like(xs)], []
+    if xs.std() >= separacion_min_cm:
+        columnas.append(xs - xs.mean()); ejes.append("x")
+    if ys.std() >= separacion_min_cm:
+        columnas.append(ys - ys.mean()); ejes.append("y")
+    if not ejes or len(etiquetas) < len(columnas):
+        return None
+    coef = np.linalg.lstsq(np.stack(columnas, 1), z, rcond=None)[0]
+    res = {"x": None, "y": None, "n": len(etiquetas)}
+    for eje, b in zip(ejes, coef[1:]):
+        res[eje] = math.degrees(math.asin(max(-0.9, min(0.9, float(b)))))
+    return res
+
+
 def dibujar(frame, etiquetas, nombres=None):
-    """Marca cada etiqueta: contorno, número y flecha de rumbo."""
+    """Marca cada etiqueta: contorno, número y flecha de rumbo. Y una cruz en el centro de la imagen."""
     nombres = nombres or {}
     alto, ancho = frame.shape[:2]
-    cv2.drawMarker(frame, (ancho // 2, alto // 2), (160, 160, 160), cv2.MARKER_CROSS, 24, 1)
+    c0 = (ancho // 2, alto // 2)
+    cv2.drawMarker(frame, c0, (209, 111, 31), cv2.MARKER_CROSS, 60, 2)          # azul: centro = 0,0 del plano
+    cv2.circle(frame, c0, 40, (209, 111, 31), 1, cv2.LINE_AA)
     for e in etiquetas:
         p = e["esquinas"].astype(int)
         cv2.polylines(frame, [p.reshape(-1, 1, 2)], True, (80, 159, 14), 2)         # verde
@@ -259,6 +290,8 @@ class Camara:
         self.cm_por_px = None
         self._crudo = None                  # última imagen sin marcas, para "Guardar foto"
         self.etiquetas = {}                 # id -> dict con su última detección y 'visto' (monotonic)
+        self.inclinacion = None             # {"x", "y", "n"} suavizado, con etiquetas en el suelo
+        self._t_inclinacion = 0.0
 
     # ---------- control ----------
     def iniciar(self, fuente):
@@ -294,10 +327,34 @@ class Camara:
             "cm_por_px": round(self.cm_por_px, 3) if self.cm_por_px else None,
             "zona_cm": [round(self.ancho * self.cm_por_px), round(self.alto * self.cm_por_px)]
             if self.cm_por_px and self.ancho else None,
+            "inclinacion": ({k: (round(v, 1) if isinstance(v, float) else v) for k, v in self.inclinacion.items()}
+                            if self.inclinacion and ahora - self._t_inclinacion < 1.5 else None),
             "etiquetas": [{"id": e["id"], "x": e["x"], "y": e["y"], "rumbo": e["rumbo"],
                            "edad": round(ahora - e["visto"], 2)}
                           for e in sorted(self.etiquetas.values(), key=lambda e: e["id"])],
         }
+
+    def _medir_inclinacion(self, etiquetas, ahora):
+        try:
+            nueva = estimar_inclinacion(etiquetas)
+        except Exception:
+            nueva = None
+        if nueva is None:
+            if ahora - self._t_inclinacion > 1.5:
+                self.inclinacion = None
+            return
+        vieja = self.inclinacion if ahora - self._t_inclinacion < 1.5 else None
+        self._t_inclinacion = ahora
+        res = {"n": nueva["n"]}
+        for eje in ("x", "y"):
+            v = nueva[eje]
+            if v is None:
+                res[eje] = None
+            elif vieja is None or vieja.get(eje) is None:
+                res[eje] = v
+            else:
+                res[eje] = 0.85 * vieja[eje] + 0.15 * v
+        self.inclinacion = res
 
     def lectura(self, numero):
         """Última detección de una etiqueta con su marca de tiempo ('visto', monotonic), o None."""
@@ -349,6 +406,7 @@ class Camara:
                 for e in etiquetas:
                     e["visto"] = ahora
                     self.etiquetas[e["id"]] = e
+                self._medir_inclinacion(etiquetas, ahora)
                 if self.al_detectar is not None:
                     try:
                         self.al_detectar(etiquetas)
