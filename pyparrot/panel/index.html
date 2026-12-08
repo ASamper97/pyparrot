@@ -401,7 +401,7 @@ function renderCam() {
   if (cam.activa && cam.error) {
     info.innerHTML = '<b style="color:var(--rojo)">' + esc(cam.error) + "</b>. Detén e inicia la cámara; si sigue, revisa iVCam.";
   } else if (cam.activa) {
-    info.textContent = (cam.resolucion || "") + ", " + (cam.fps || 0) + " imágenes nuevas/s" + (cam.fps && cam.fps < 15 ? " (pocas: la corrección irá peor)" : "") +
+    info.textContent = (cam.resolucion || "") + ", " + (cam.fps || 0) + " imágenes nuevas/s" + (cam.fps ? " [" + (cam.repetidas_s || 0) + " repetidas/s, " + (cam.ms_por_imagen || 0) + " ms cada una]" : "") + (cam.fps && cam.fps < 15 ? " (pocas: la corrección irá peor)" : "") +
       ", " + (cam.etiquetas || []).filter(e => e.edad < 0.5).length +
       " etiquetas visibles" + (cam.zona_cm ? ", zona de " + (cam.zona_cm[0] / 100).toFixed(1) + " × " + (cam.zona_cm[1] / 100).toFixed(1) + " m" : "");
   } else {

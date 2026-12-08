@@ -299,6 +299,8 @@ class Camara:
         self.inclinacion = None             # {"x", "y", "n"} suavizado, con etiquetas en el suelo
         self._t_inclinacion = 0.0
         self.repetidas = 0                  # imágenes descartadas por ser idénticas a la anterior
+        self.repetidas_s = 0.0              # ...por segundo: muchas = la cámara manda pocas imágenes nuevas
+        self.ms_por_imagen = 0.0            # lo que tarda el panel en procesar cada imagen nueva
         self.lado_cm = LADO_ETIQUETA_CM     # tamaño real del cuadrado negro impreso
         self.giros = {}                     # id -> grados que está girada la etiqueta respecto al morro
         self.ids_excluir_nivel = set()      # etiquetas de drones: no están en el suelo, no cuentan para nivelar
@@ -339,6 +341,8 @@ class Camara:
             if self.cm_por_px and self.ancho else None,
             "lado_cm": self.lado_cm,
             "repetidas": self.repetidas,
+            "repetidas_s": round(self.repetidas_s, 1),
+            "ms_por_imagen": round(self.ms_por_imagen, 0),
             "giros": {str(k): v for k, v in self.giros.items()},
             "inclinacion": ({k: (round(v, 1) if isinstance(v, float) else v) for k, v in self.inclinacion.items()}
                             if self.inclinacion and ahora - self._t_inclinacion < 1.5 else None),
@@ -402,7 +406,7 @@ class Camara:
                 self.error = "No se pudo abrir la cámara %s" % self.fuente
                 return
             self.activa = True
-            t_fps, n = time.monotonic(), 0
+            t_fps, n, rep0, ms = time.monotonic(), 0, self.repetidas, 0.0
             muestra_previa, t_ultima_nueva = None, time.monotonic()
             while not self._parar.is_set():
                 ok, frame = cap.read() if not isinstance(cap, FuenteSimulada) else cap.leer()
@@ -422,6 +426,7 @@ class Camara:
                     continue
                 muestra_previa, t_ultima_nueva = muestra, time.monotonic()
                 self.error = None
+                t_proc = time.perf_counter()
                 self.alto, self.ancho = frame.shape[:2]
                 etiquetas, cm_por_px = detectar(frame, detector, self.lado_cm)
                 ahora = time.monotonic()
@@ -451,9 +456,12 @@ class Camara:
                         self._n_jpeg += 1
                         self._cv.notify_all()
                 n += 1
+                ms += (time.perf_counter() - t_proc) * 1000
                 if ahora - t_fps >= 1.0:
                     self.fps = n / (ahora - t_fps)
-                    t_fps, n = ahora, 0
+                    self.repetidas_s = (self.repetidas - rep0) / (ahora - t_fps)
+                    self.ms_por_imagen = ms / max(n, 1)
+                    t_fps, n, rep0, ms = ahora, 0, self.repetidas, 0.0
         except Exception as e:
             self.error = str(e)
         finally:
