@@ -35,6 +35,9 @@ PARROT_PREFIJOS = ("E0:14", "D0:3A", "A0:14:3D", "90:03:B7", "90:3A:E6", "00:12:
 OTROS_PARROT = ("RS_", "Travis", "Mars", "Maclan", "Blaze", "Orak", "NewZ", "Swat")
 
 
+# inclinación máxima que se deja configurada en cada Mambo (de fábrica puede venir a 5°)
+INCLINACION_MAXIMA_DESEADA = 12
+
 class Dron:
     def __init__(self, address, name, controlador):
         self.address = address
@@ -132,6 +135,24 @@ class Dron:
             pass
         sd = dict(getattr(self.mambo.sensors, "sensors_dict", {}) or {})
         actual = sd.get("MaxTiltChanged_current")
+        try:
+            baja = actual is not None and float(actual) < INCLINACION_MAXIMA_DESEADA - 0.5
+        except (TypeError, ValueError):
+            baja = False
+        if baja:
+            # con 5° un 20 % de orden es solo 1° de inclinación: el dron casi no se mueve y no puede corregir
+            try:
+                self.mambo.set_max_tilt(INCLINACION_MAXIMA_DESEADA)
+                self.mambo.smart_sleep(0.5)
+                self.mambo.drone_connection.send_noparam_command_packet_ack(t)
+                self.mambo.smart_sleep(1)
+                sd = dict(getattr(self.mambo.sensors, "sensors_dict", {}) or {})
+                self.c.log("info", "%s: inclinación máxima cambiada de %.0f° a %s°"
+                           % (nombre, float(actual), sd.get("MaxTiltChanged_current", "?")))
+                self.c.evento(self, "inclinacion_cambiada", "%s -> %s" % (actual, sd.get("MaxTiltChanged_current")))
+                actual = sd.get("MaxTiltChanged_current", actual)
+            except Exception as e:
+                self.c.log("aviso", "%s: no se pudo cambiar la inclinación máxima (%s)" % (nombre, e))
         self.inclinacion_maxima = actual
         if actual is not None:
             self.c.log("info", "%s: inclinación máxima configurada %.0f° (admite de %s a %s°)"
