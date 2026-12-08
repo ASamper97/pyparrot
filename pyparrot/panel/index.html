@@ -219,6 +219,7 @@
       <select id="holdFuerza" title="Cuánto corrige: «Suave» si oscila, «Fuerte» si no llega a frenar la deriva">
         <option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.4">Fuerte</option>
       </select>
+      <button id="aplicarBtn" title="Corrige la orientación del dron seleccionado con lo que midió su última prueba de respuesta" style="display:none">Aplicar resultado</button>
       <button id="pruebaBtn" title="Con un solo dron: despega, espera quieto y recibe 4 empujones suaves (delante, atrás, derecha, izquierda). Mide hacia dónde y cuánto responde a cada orden.">Prueba de respuesta</button>
     </div>
     <div class="vista">
@@ -397,8 +398,11 @@ let camVideoOn = false;
 function renderCam() {
   const cam = state.camara || {};
   const info = $("#camInfo");
-  if (cam.activa) {
-    info.textContent = (cam.resolucion || "") + ", " + (cam.fps || 0) + " img/s, " + (cam.etiquetas || []).filter(e => e.edad < 0.5).length +
+  if (cam.activa && cam.error) {
+    info.innerHTML = '<b style="color:var(--rojo)">' + esc(cam.error) + "</b>. Detén e inicia la cámara; si sigue, revisa iVCam.";
+  } else if (cam.activa) {
+    info.textContent = (cam.resolucion || "") + ", " + (cam.fps || 0) + " imágenes nuevas/s" + (cam.fps && cam.fps < 15 ? " (pocas: la corrección irá peor)" : "") +
+      ", " + (cam.etiquetas || []).filter(e => e.edad < 0.5).length +
       " etiquetas visibles" + (cam.zona_cm ? ", zona de " + (cam.zona_cm[0] / 100).toFixed(1) + " × " + (cam.zona_cm[1] / 100).toFixed(1) + " m" : "");
   } else {
     info.textContent = cam.error ? cam.error : "";
@@ -406,6 +410,10 @@ function renderCam() {
   renderNivel(cam);
   $("#fijarOri").disabled = !cam.activa;
   $("#pruebaBtn").disabled = !cam.activa;
+  const selD = (state.drones || []).filter(d => sel.has(d.address));
+  const aplicable = selD.length === 1 && selD[0].prueba && ["girado", "al_reves"].includes(selD[0].prueba.veredicto);
+  $("#aplicarBtn").style.display = aplicable ? "" : "none";
+  if (aplicable) $("#aplicarBtn").textContent = "Aplicar resultado (" + Math.round(-selD[0].prueba.giro) + "°)";
   if (cam.lado_cm && document.activeElement !== $("#tagSize")) {
     const v = String(cam.lado_cm);
     if (![...$("#tagSize").options].some(o => o.value === v)) $("#tagSize").add(new Option("Etiquetas de " + v.replace(".", ",") + " cm", v));
@@ -547,6 +555,7 @@ $("#camOff").onclick = () => api("/api/camara/detener", {});
 $("#camFoto").onclick = () => api("/api/camara/foto", {});
 $("#tagSize").onchange = () => api("/api/camara/ajustes", { lado_cm: parseFloat($("#tagSize").value) });
 $("#fijarOri").onclick = () => api("/api/camara/orientacion", {});
+$("#aplicarBtn").onclick = () => api("/api/prueba/aplicar", { drones: selected() });
 $("#holdBtn").onclick = () => api("/api/sujecion", { activa: !(state.sujecion && state.sujecion.activa), fuerza: parseFloat($("#holdFuerza").value) });
 $("#holdFuerza").onchange = () => api("/api/sujecion", { fuerza: parseFloat($("#holdFuerza").value) });
 
@@ -682,9 +691,9 @@ $("#pruebaBtn").onclick = async () => {
   $("#mModo").style.display = "none";
   $("#mGo").textContent = "Empezar prueba";
   $("#mTitle").textContent = "Prueba de respuesta" + (sd.length === 1 ? ": " + droneName(sd[0]) : "");
-  $("#mSub").innerHTML = "Despega, espera 1,5 s a que pase el tirón y recibe 8 empujones cortos seguidos de 0,5 s " +
-    "(delante, atrás, derecha, izquierda, dos veces), que se compensan entre sí. Unos 6 s en el aire; luego aterriza solo. " +
-    "Al acabar, el registro dice si responde bien, al revés o girado. Deja al menos 1,5 m libres alrededor.";
+  $("#mSub").innerHTML = "Despega, espera 1,5 s a que pase el tirón, recibe un empujón de 1 s hacia delante, una pausa, " +
+    "y otro de 1 s hacia la derecha. Unos 8 s en el aire; luego aterriza solo. Se moverá unos 20-40 cm en cada empujón. " +
+    "Al acabar, el registro dice si responde bien, al revés, girado o con un eje invertido. Deja al menos 1,5 m libres alrededor.";
   $("#mList").textContent = sd.map(d => droneName(d) + (d.bateria != null ? " (" + d.bateria + "%)" : "")).join(" · ");
   const probs = [];
   if (s.length !== 1) probs.push("Selecciona un solo dron");

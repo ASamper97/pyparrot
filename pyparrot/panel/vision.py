@@ -137,7 +137,7 @@ class FuenteSimulada:
     - La imagen llega con un retraso, como la de un móvil por wifi.
     """
     PX_POR_CM = 5.5              # 1280 px = 2,3 m de ancho, parecido a la cámara real
-    DERIVA_CM_S = 20.0          # deriva hacia atrás con el Mambo pilotándose solo
+    DERIVA_CM_S = 10.0          # deriva hacia atrás con el Mambo pilotándose solo (vuelos reales: 5-15 cm/s)
     ACEL_POR_PCT = 2.6          # cm/s² por cada % de inclinación ordenada
     ROZAMIENTO = 0.8            # 1/s
     EMPUJE_ATRAS = 8.0          # cm/s² hacia atrás (con inclinación 0 iría a 10 cm/s, como en los vuelos reales)
@@ -212,6 +212,9 @@ class FuenteSimulada:
             else:
                 break
         frame = self.fondo.copy()
+        # una cámara real nunca da dos imágenes idénticas (ruido del sensor): se imita con un píxel que cambia
+        self._n = getattr(self, "_n", 0) + 1
+        frame[0, 0, 0] = self._n % 256
         for num, pos in vista.items():
             g = self.giro_etiqueta.get(num, 0.0)
             self._pintar(frame, num, (pos[0], pos[1], pos[2] + g))
@@ -295,6 +298,7 @@ class Camara:
         self.etiquetas = {}                 # id -> dict con su última detección y 'visto' (monotonic)
         self.inclinacion = None             # {"x", "y", "n"} suavizado, con etiquetas en el suelo
         self._t_inclinacion = 0.0
+        self.repetidas = 0                  # imágenes descartadas por ser idénticas a la anterior
         self.lado_cm = LADO_ETIQUETA_CM     # tamaño real del cuadrado negro impreso
         self.giros = {}                     # id -> grados que está girada la etiqueta respecto al morro
         self.ids_excluir_nivel = set()      # etiquetas de drones: no están en el suelo, no cuentan para nivelar
@@ -334,6 +338,7 @@ class Camara:
             "zona_cm": [round(self.ancho * self.cm_por_px), round(self.alto * self.cm_por_px)]
             if self.cm_por_px and self.ancho else None,
             "lado_cm": self.lado_cm,
+            "repetidas": self.repetidas,
             "giros": {str(k): v for k, v in self.giros.items()},
             "inclinacion": ({k: (round(v, 1) if isinstance(v, float) else v) for k, v in self.inclinacion.items()}
                             if self.inclinacion and ahora - self._t_inclinacion < 1.5 else None),
@@ -398,12 +403,24 @@ class Camara:
                 return
             self.activa = True
             t_fps, n = time.monotonic(), 0
+            muestra_previa, t_ultima_nueva = None, time.monotonic()
             while not self._parar.is_set():
                 ok, frame = cap.read() if not isinstance(cap, FuenteSimulada) else cap.leer()
                 if not ok or frame is None:
                     self.error = "La cámara no da imagen"
                     time.sleep(0.2)
                     continue
+                # imagen repetida: el controlador de la cámara entrega el mismo fotograma otra vez (vídeo por wifi
+                # a tirones, o congelado). Una imagen real nueva nunca es idéntica byte a byte (ruido del sensor).
+                # Si se tomara por nueva, las posiciones viejas parecerían actuales: se descarta.
+                muestra = frame[::16, ::16].copy()
+                if muestra_previa is not None and np.array_equal(muestra, muestra_previa):
+                    self.repetidas += 1
+                    if time.monotonic() - t_ultima_nueva > 1.0:
+                        self.error = "La imagen de la cámara está congelada: no llegan imágenes nuevas"
+                    time.sleep(0.005)
+                    continue
+                muestra_previa, t_ultima_nueva = muestra, time.monotonic()
                 self.error = None
                 self.alto, self.ancho = frame.shape[:2]
                 etiquetas, cm_por_px = detectar(frame, detector, self.lado_cm)

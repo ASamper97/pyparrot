@@ -124,7 +124,7 @@ def test_sin_mantener_posicion_deriva(ctl):
     assert esperar(lambda: ctl.drones[a[1]].vuelo() == "hovering")
     time.sleep(2.0)
     p = ctl.posicion_dron(a[1])
-    assert p is not None and math.hypot(p["x"] - p0["x"], p["y"] - p0["y"]) > 20     # ~20 cm/s hacia atrás
+    assert p is not None and math.hypot(p["x"] - p0["x"], p["y"] - p0["y"]) > 10     # ~10 cm/s hacia atrás
     sd = list(simulador.DRONES.values())[1]
     assert all(f == 0 for f, *_ in sd.pcmd), "sin «Mantener posición» solo se envían PCMD sin pilotaje"
     ctl.aterrizar(None)
@@ -250,3 +250,47 @@ def test_mantener_espera_a_que_pase_el_tiron(ctl):
     assert d.sujecion_estado == "esperando" and d.control is None      # aún no corrige
     assert esperar(lambda: d.sujecion_estado == "corrigiendo", 3)
     ctl.aterrizar(None)
+
+
+def test_prueba_girada_60_y_aplicar_resultado(ctl):
+    # etiqueta pegada girada 60°: la prueba lo mide, «Aplicar resultado» lo corrige y la siguiente sale bien
+    a = preparar(ctl)
+    ctl.camara.simulada.giro_etiqueta[1] = 60.0
+    d = ctl.drones[a[0]]
+    assert ctl.prueba_respuesta([a[0]])["ok"]
+    assert esperar(lambda: d.prueba_activa, 3) and esperar(lambda: not d.prueba_activa, 25)
+    res = ctl.ultima_prueba[a[0]]
+    print(res["texto"])
+    assert res["veredicto"] == "girado" and abs(res["giro"] + 60) < 15, res
+    assert esperar(lambda: d.vuelo() == "landed", 8)
+    # el dron simulado se ha movido: se devuelve al centro del campo para la segunda prueba
+    ctl.camara.simulada.drones[1][:2] = [-45.0, 25.0]      # (sin pisar la etiqueta del dron 2)
+    assert ctl.aplicar_prueba([a[0]])["ok"]
+    time.sleep(1)
+    r = ctl.prueba_respuesta([a[0]])
+    assert r["ok"], r
+    assert esperar(lambda: d.prueba_activa, 3) and esperar(lambda: not d.prueba_activa, 25)
+    res = ctl.ultima_prueba[a[0]]
+    print(res["texto"])
+    assert res["veredicto"] == "bien", res
+
+
+def test_analisis_detecta_un_eje_invertido():
+    # datos sintéticos: delante responde bien, derecha responde al revés (espejo)
+    from pyparrot.panel.controlador import analizar_respuesta
+    muestras, x, y, vx, vy, t = [], 0.0, 0.0, 3.0, 5.0, 0.0
+    plan = [("espera", 0, 0, 1.5), ("delante", 0, 30, 1.0), ("pausa", 0, 0, 2.0), ("derecha", 30, 0, 1.0), ("pausa", 0, 0, 1.0)]
+    hist = []
+    for fase, roll, pitch, dur in plan:
+        fin = t + dur
+        while t < fin:
+            hist.append((t, roll, pitch))
+            # respuesta con 0,3 s de retraso; rumbo 0: delante = +y, derecha = +x; el eje derecha va AL REVÉS
+            r_, p_ = next(((r, p) for (tt, r, p) in reversed(hist) if tt <= t - 0.3), (0, 0))
+            vx += (-1.5 * r_) * 0.033
+            vy += (1.5 * p_) * 0.033
+            x += vx * 0.033; y += vy * 0.033; t += 0.033
+            muestras.append((t, fase, round(x, 1), round(y, 1), 0.0, roll, pitch))
+    res = analizar_respuesta(muestras, 30, 1.0)
+    print(res["texto"])
+    assert res["veredicto"] == "espejo", res

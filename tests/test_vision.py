@@ -55,3 +55,24 @@ def test_estima_si_la_camara_esta_torcida():
     r = estimar_inclinacion(etiquetas(4, 0)[:2])
     assert r["y"] is None and abs(r["x"] - 4) < 0.7
     assert estimar_inclinacion(etiquetas(0, 0)[:1]) is None
+
+
+def test_imagen_congelada_no_cuenta_como_nueva(monkeypatch):
+    import time as _t
+    from pyparrot.panel import vision
+    f = FuenteSimulada()
+    ok, frame = f.leer()
+    class Congelada:
+        def read(self): _t.sleep(0.02); return True, frame.copy()
+        def release(self): pass
+    monkeypatch.setattr(vision, "abrir_camara", lambda i: Congelada())
+    c = vision.Camara()
+    c.iniciar("0")
+    _t.sleep(2.0)
+    est = c.estado()
+    c.detener()
+    vistas = {e["id"]: e for e in est["etiquetas"]}
+    assert vistas, "la primera imagen sí se procesa"
+    assert all(e["edad"] > 1.0 for e in vistas.values()), "las repetidas no refrescan las posiciones"
+    assert "congelada" in (est["error"] or "")
+    assert c.repetidas > 20

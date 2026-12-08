@@ -64,6 +64,7 @@ class Dron:
         self._alejandose_desde = None  # desde cuándo se aleja de su sitio pese a la corrección
         self._en_aire_desde = None     # desde cuándo está en el aire (la corrección espera a que pase el tirón)
         self.prueba_activa = False     # "Prueba de respuesta" en curso: manda ella, no "Mantener posición"
+        self.inclinacion_maxima = None # grados, según el propio Mambo al conectar
 
     # ---------------- estado ----------------
     def vuelo(self):
@@ -92,6 +93,9 @@ class Dron:
             "etiqueta": self.c.numero_etiqueta(self.address),
             "pos": self.c.posicion_dron(self.address),
             "sujecion": self.foto_sujecion(),
+            "prueba": ({k: self.c.ultima_prueba[self.address].get(k) for k in ("veredicto", "giro", "texto")}
+                       if self.address in self.c.ultima_prueba else None),
+            "inclinacion_maxima": self.inclinacion_maxima,
         }
 
     def foto_sujecion(self):
@@ -117,6 +121,25 @@ class Dron:
     def _siguiente(self):
         with self._cv:
             return self._ordenes.popleft() if self._ordenes else None
+
+    def _leer_ajustes_vuelo(self, nombre):
+        """Pide al Mambo sus ajustes y apunta la inclinación máxima: con ella se interpreta un 20 % de orden."""
+        try:
+            t = self.mambo.command_parser.get_command_tuple("common", "Settings", "AllSettings")
+            self.mambo.drone_connection.send_noparam_command_packet_ack(t)
+            self.mambo.smart_sleep(1)
+        except Exception:
+            pass
+        sd = dict(getattr(self.mambo.sensors, "sensors_dict", {}) or {})
+        actual = sd.get("MaxTiltChanged_current")
+        self.inclinacion_maxima = actual
+        if actual is not None:
+            self.c.log("info", "%s: inclinación máxima configurada %.0f° (admite de %s a %s°)"
+                       % (nombre, float(actual), sd.get("MaxTiltChanged_min", "?"), sd.get("MaxTiltChanged_max", "?")))
+            self.c.evento(self, "inclinacion_maxima", "%s (min %s, max %s)" % (actual, sd.get("MaxTiltChanged_min"),
+                                                                                sd.get("MaxTiltChanged_max")))
+        else:
+            self.c.evento(self, "inclinacion_maxima", "no informada")
 
     # ---------------- ciclo de vida ----------------
     def conectar(self):
@@ -161,6 +184,7 @@ class Dron:
             self.mambo.smart_sleep(1)
             self.mambo.ask_for_state_update()
             self.mambo.smart_sleep(1)
+            self._leer_ajustes_vuelo(nombre)
             self.estado = "conectado"
             self.c.log("ok", "%s: conectado" % nombre)
             self.c.evento(self, "conectado", "%.1f s" % (time.monotonic() - t_inicio))
@@ -360,68 +384,81 @@ class Dron:
 
 
 
-def analizar_respuesta(muestras, retrasos=(0.1, 0.15, 0.2, 0.25, 0.3, 0.4)):
+def analizar_respuesta(muestras, fuerza_pct=30, duracion=1.0):
     """
-    A partir de la trayectoria durante los empujones de la "Prueba de respuesta", calcula cómo responde el
-    dron a las órdenes. Modelo, en el plano del suelo: aceleración = K · orden + deriva constante, donde la orden
-    es (roll, pitch) girada con el rumbo que ve la cámara. Se ajusta por mínimos cuadrados sobre las posiciones
-    (doble integral de la orden, con el retraso que mejor encaja).
-    K se descompone en un giro (lo normal) y un espejo (un eje invertido):
-      - giro: cuántos grados está desviada la respuesta respecto a la flecha (0° = bien, 180° = al revés)
-      - fuerza: cm/s² por cada % de inclinación
-    Devuelve None si no hay datos suficientes.
+    Analiza la "Prueba de respuesta": un empujón hacia delante y otro hacia la derecha, cada uno de
+    `duracion` s, con pausas. Para cada empujón compara la velocidad justo antes (cuando aún no ha hecho
+    efecto) con la del final (cuando ya ha hecho efecto, contando ~0,3-0,4 s de retraso):
+        cambio de velocidad = respuesta a la orden, ya sin la deriva que traía.
+    Con su dirección (respecto a la flecha del dron) se sabe si cada eje responde bien, al revés o girado, y
+    si los dos ejes coinciden (giro de la etiqueta) o no (un eje invertido = espejo).
     """
     import numpy as np
-    m = [s for s in muestras if s[1] not in ("espera",)]
-    if len(m) < 30:
+    # fuera fotogramas repetidos (vídeo congelado): misma posición exacta que el anterior
+    m = []
+    for s_ in muestras:
+        if m and s_[2] == m[-1][2] and s_[3] == m[-1][3]:
+            continue
+        m.append(s_)
+    if len(m) < 20:
         return None
-    t = np.array([s[0] for s in m]); t = t - t[0]
-    px = np.array([s[2] for s in m]); py = np.array([s[3] for s in m])
-    r = np.radians([s[4] for s in m])
-    roll = np.array([s[5] for s in m], float); pitch = np.array([s[6] for s in m], float)
-    # orden en el plano del suelo: delante = (sen r, cos r), derecha = (cos r, -sen r)
-    ux = pitch * np.sin(r) + roll * np.cos(r)
-    uy = pitch * np.cos(r) - roll * np.sin(r)
+    t = np.array([s_[0] for s_ in m])
+    px = np.array([s_[2] for s_ in m]); py = np.array([s_[3] for s_ in m])
 
-    def doble_integral(u, retraso):
-        ud = np.interp(t - retraso, t, u, left=0.0)
-        v = np.concatenate([[0.0], np.cumsum((ud[1:] + ud[:-1]) / 2 * np.diff(t))])
-        return np.concatenate([[0.0], np.cumsum((v[1:] + v[:-1]) / 2 * np.diff(t))])
+    def velocidad(t0, t1):
+        w = (t >= t0) & (t <= t1)
+        if w.sum() < 4:
+            return None
+        return np.polyfit(t[w], px[w], 1)[0], np.polyfit(t[w], py[w], 1)[0]
 
-    mejor = None
-    for ret in retrasos:
-        Ux, Uy = doble_integral(ux, ret), doble_integral(uy, ret)
-        A = np.stack([np.ones_like(t), t, t * t / 2, Ux, Uy], 1)
-        cx, rx, _, _ = np.linalg.lstsq(A, px, rcond=None)
-        cy, ry, _, _ = np.linalg.lstsq(A, py, rcond=None)
-        err = float(np.sum((A @ cx - px) ** 2) + np.sum((A @ cy - py) ** 2))
-        if mejor is None or err < mejor[0]:
-            mejor = (err, ret, cx, cy)
-    err, ret, cx, cy = mejor
-    kxx, kxy, kyx, kyy = cx[3], cx[4], cy[3], cy[4]
-    # K = giro·escala + espejo
-    rot_c, rot_s = (kxx + kyy) / 2, (kyx - kxy) / 2
-    ref_c, ref_s = (kxx - kyy) / 2, (kxy + kyx) / 2
-    fuerza = math.hypot(rot_c, rot_s)
-    espejo = math.hypot(ref_c, ref_s)
-    giro = -math.degrees(math.atan2(rot_s, rot_c))          # en el mismo sentido que el rumbo (horario)
-    giro = (giro + 180) % 360 - 180
-    var = float(np.sum((px - px.mean()) ** 2) + np.sum((py - py.mean()) ** 2))
-    ajuste = 1 - err / var if var > 0 else 0.0
-    if fuerza < 0.3 and espejo < 0.3:
-        veredicto, texto = "sin_efecto", "casi no responde a las órdenes (fuerza %.2f)" % fuerza
-    elif espejo > fuerza:
-        veredicto, texto = "espejo", ("UN EJE RESPONDE AL REVÉS que el otro (espejo %.2f frente a %.2f): "
-                                      "no se arregla girando la etiqueta" % (espejo, fuerza))
-    elif abs(giro) <= 30:
-        veredicto, texto = "bien", "responde BIEN: hacia donde apunta su flecha (desviación %+.0f°, fuerza %.2f cm/s² por %%)" % (giro, fuerza)
+    resultados = {}
+    for fase, ang_orden in (("delante", 0.0), ("derecha", 90.0)):
+        idx = [i for i, s_ in enumerate(m) if s_[1] == fase]
+        if not idx:
+            continue
+        ti = m[idx[0]][0]
+        rumbo = float(np.median([m[i][4] for i in idx]))
+        antes = velocidad(ti - 0.5, ti + 0.15)
+        despues = velocidad(ti + duracion - 0.3, ti + duracion + 0.35)
+        if antes is None or despues is None:
+            continue
+        dvx, dvy = despues[0] - antes[0], despues[1] - antes[1]
+        modulo = math.hypot(dvx, dvy)
+        # dirección del cambio en el sistema del rumbo (0 = hacia su flecha, sentido horario)
+        ang = math.degrees(math.atan2(dvx, dvy)) - rumbo
+        desvio = ((ang - ang_orden) + 180) % 360 - 180
+        resultados[fase] = {"cambio": modulo, "desvio": desvio}
+
+    if not resultados:
+        return None
+    partes = []
+    for fase, r_ in resultados.items():
+        partes.append("%s: cambio de %.0f cm/s, %+.0f° respecto a lo ordenado" % (fase, r_["cambio"], r_["desvio"]))
+    detalle = "; ".join(partes)
+    cambios = [r_["cambio"] for r_ in resultados.values()]
+    fuerza = float(np.mean(cambios)) / (fuerza_pct * duracion)      # cm/s² por cada %
+    if max(cambios) < 8:
+        return {"veredicto": "sin_efecto", "giro": None, "fuerza": fuerza, "detalle": detalle,
+                "texto": "casi no responde: cambios de velocidad de %.0f cm/s o menos (%s)" % (max(cambios), detalle)}
+    if len(resultados) < 2:
+        r_ = list(resultados.values())[0]
+        return {"veredicto": "incompleta", "giro": r_["desvio"], "fuerza": fuerza, "detalle": detalle,
+                "texto": "solo se pudo medir un eje (%s)" % detalle}
+    a, b = resultados["delante"]["desvio"], resultados["derecha"]["desvio"]
+    dif = ((a - b) + 180) % 360 - 180
+    if abs(dif) > 60:
+        return {"veredicto": "espejo", "giro": None, "fuerza": fuerza, "detalle": detalle,
+                "texto": "los dos ejes NO responden igual (%+.0f° y %+.0f°): uno va al revés que el otro (%s)" % (a, b, detalle)}
+    giro = math.degrees(math.atan2((math.sin(math.radians(a)) + math.sin(math.radians(b))) / 2,
+                                   (math.cos(math.radians(a)) + math.cos(math.radians(b))) / 2))
+    if abs(giro) <= 30:
+        ver, txt = "bien", "responde BIEN: hacia donde apunta su flecha (%+.0f°)" % giro
     elif abs(giro) >= 150:
-        veredicto, texto = "al_reves", "responde AL REVÉS: hacia el lado contrario a su flecha (%+.0f°, fuerza %.2f)" % (giro, fuerza)
+        ver, txt = "al_reves", "responde AL REVÉS: hacia el lado contrario a su flecha (%+.0f°)" % giro
     else:
-        veredicto, texto = "girado", "responde GIRADO %+.0f° respecto a su flecha (fuerza %.2f)" % (giro, fuerza)
-    texto += "; retraso %.2f s, ajuste %.0f %%, %d muestras" % (ret, 100 * ajuste, len(m))
-    return {"giro": giro, "fuerza": fuerza, "espejo": espejo, "retraso": ret, "ajuste": ajuste,
-            "muestras": len(m), "veredicto": veredicto, "texto": texto}
+        ver, txt = "girado", "responde GIRADO %+.0f° respecto a su flecha" % giro
+    return {"veredicto": ver, "giro": giro, "fuerza": fuerza, "detalle": detalle,
+            "texto": "%s; fuerza %.2f cm/s² por %% (%s)" % (txt, fuerza, detalle)}
 
 class Controlador:
     def __init__(self, bateria_minima=20, archivo_etiquetas="drones.json", simulado=False):
@@ -1055,11 +1092,12 @@ class Controlador:
 
     # ---------------- prueba de respuesta: hacia dónde y con cuánta fuerza responde a cada orden ----------------
     PRUEBA_ESPERA = 1.5        # s quieto tras quedarse en el aire (pasa el tirón del despegue)
-    PRUEBA_FUERZA = 20         # % de inclinación de cada empujón
-    PRUEBA_EMPUJON = 0.5       # s que dura cada empujón
-    PRUEBA_VUELTAS = 2         # veces que se repite delante-atrás-derecha-izquierda (seguidos: se compensan)
+    PRUEBA_FUERZA = 30         # % de inclinación de cada empujón
+    PRUEBA_EMPUJON = 1.0       # s que dura cada empujón (bastante más que el retraso de ~0,4 s)
+    PRUEBA_PAUSA = 2.0         # s entre empujones: el Mambo se estabiliza solo
     PRUEBA_MAX_DESVIO = 90.0   # cm desde donde despegó -> se corta y aterriza
-    PRUEBA_FASES = (("delante", 0, 1), ("atras", 0, -1), ("derecha", 1, 0), ("izquierda", -1, 0))
+    # un empujón por eje: con eso se ve hacia dónde responde cada uno (y si uno va al revés que el otro)
+    PRUEBA_FASES = (("delante", 0, 1), ("derecha", 1, 0))
 
     def prueba_respuesta(self, addresses):
         sel = self._sel(addresses or [])
@@ -1084,10 +1122,37 @@ class Controlador:
             return r
         d.prueba_activa = True
         threading.Thread(target=self._hilo_prueba, args=(d, n, (p["x"], p["y"])), name="prueba", daemon=True).start()
-        self.log("info", "Prueba de respuesta de %s: espera %.1f s quieto y luego recibe empujones cortos de %d %% "
-                         "(delante, atrás, derecha, izquierda, %d veces); después aterriza solo"
-                 % (self.nombre(d.address), self.PRUEBA_ESPERA, self.PRUEBA_FUERZA, self.PRUEBA_VUELTAS))
+        self.log("info", "Prueba de respuesta de %s: espera %.1f s quieto, empujón de %d %% hacia delante durante %.0f s, "
+                         "pausa, y otro hacia la derecha; después aterriza solo"
+                 % (self.nombre(d.address), self.PRUEBA_ESPERA, self.PRUEBA_FUERZA, self.PRUEBA_EMPUJON))
         return {"ok": True}
+
+    def aplicar_prueba(self, addresses):
+        """Corrige la orientación de la etiqueta con lo que midió la última "Prueba de respuesta"."""
+        sel = self._sel(addresses or [])
+        if len(sel) != 1:
+            return {"ok": False, "error": "Selecciona un solo dron"}
+        d = sel[0]
+        res = self.ultima_prueba.get(d.address)
+        if not res:
+            return {"ok": False, "error": "Ese dron no tiene una prueba de respuesta reciente"}
+        if res["veredicto"] not in ("girado", "al_reves", "bien") or res.get("giro") is None:
+            return {"ok": False, "error": "La última prueba no se puede aplicar (%s)" % res["veredicto"]}
+        if d.en_vuelo():
+            return {"ok": False, "error": "Aterriza antes de aplicar el resultado"}
+        n = self.numero_etiqueta(d.address)
+        a = self._leer_ajustes_camara()
+        viejo = float(a["giros"].get(str(n), 0.0))
+        nuevo = round(((viejo - res["giro"]) + 180) % 360 - 180, 1)
+        a["giros"][str(n)] = nuevo
+        self._guardar_ajustes_camara(a)
+        self._aplicar_ajustes_camara()
+        self.ultima_prueba.pop(d.address, None)
+        self.log("ok", "%s: orientación corregida con la prueba de respuesta (%+.0f°): la flecha apunta ahora hacia "
+                       "donde el dron avanza. Repite la prueba para comprobar que sale «responde BIEN»"
+                 % (self.nombre(d.address), -res["giro"]))
+        self.evento(d, "prueba_aplicada", "giro etiqueta %s -> %s" % (viejo, nuevo))
+        return {"ok": True, "giro": nuevo}
 
     def _hilo_prueba(self, d, n, inicio):
         nombre = self.nombre(d.address)
@@ -1120,9 +1185,9 @@ class Controlador:
                     return
                 time.sleep(0.05)
             plan = [("espera", 0, 0, self.PRUEBA_ESPERA)]
-            for _ in range(self.PRUEBA_VUELTAS):
-                for fase, sr, sp in self.PRUEBA_FASES:
-                    plan.append((fase, sr * self.PRUEBA_FUERZA, sp * self.PRUEBA_FUERZA, self.PRUEBA_EMPUJON))
+            for fase, sr, sp in self.PRUEBA_FASES:
+                plan.append((fase, sr * self.PRUEBA_FUERZA, sp * self.PRUEBA_FUERZA, self.PRUEBA_EMPUJON))
+                plan.append(("pausa", 0, 0, self.PRUEBA_PAUSA))
             for fase, roll, pitch, dur in plan:
                 ti = time.monotonic()
                 while time.monotonic() - ti < dur:
@@ -1143,15 +1208,15 @@ class Controlador:
                 self.log("aviso", "%s: prueba de respuesta interrumpida: %s" % (nombre, motivo))
                 self.evento(d, "prueba_interrumpida", motivo)
             try:
-                res = analizar_respuesta(muestras)
+                res = analizar_respuesta(muestras, self.PRUEBA_FUERZA, self.PRUEBA_EMPUJON)
             except Exception as e:
                 res = None
                 self.log("aviso", "%s: no se pudo analizar la prueba (%s)" % (nombre, e))
             if res is not None:
                 self.ultima_prueba[d.address] = res
                 self.log("ok" if res["veredicto"] == "bien" else "aviso", "%s, prueba de respuesta: %s" % (nombre, res["texto"]))
-                self.evento(d, "prueba_resultado", "giro=%.1f fuerza=%.2f espejo=%.2f ajuste=%.2f muestras=%d veredicto=%s"
-                            % (res["giro"], res["fuerza"], res["espejo"], res["ajuste"], res["muestras"], res["veredicto"]))
+                self.evento(d, "prueba_resultado", "giro=%s fuerza=%.2f veredicto=%s detalle=%s"
+                            % (res["giro"], res["fuerza"], res["veredicto"], res["detalle"]))
             elif not motivo:
                 self.log("aviso", "%s: la prueba no dio datos suficientes para analizarla" % nombre)
 
