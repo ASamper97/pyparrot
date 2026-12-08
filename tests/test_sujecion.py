@@ -189,3 +189,19 @@ def test_tamano_de_etiqueta(ctl):
     assert esperar(lambda: ctl.drones[a[0]].en_vuelo())
     assert ctl.fijar_orientacion()["ok"] is False        # con drones en el aire no
     ctl.aterrizar(None)
+
+
+def test_orientacion_al_reves_aterriza_enseguida(ctl):
+    # la etiqueta del Dron 1 está girada 180° y no se ha fijado la orientación: la corrección empuja al revés
+    a = preparar(ctl)
+    ctl.camara.simulada.giro_etiqueta[1] = 180.0
+    assert esperar(lambda: abs(ctl.posicion_dron(a[0])["rumbo"] - 180) < 3)
+    p0 = ctl.posicion_dron(a[0])
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    assert esperar(lambda: ctl.drones[a[0]].vuelo() in ("landing", "landed") and
+                   any("la corrección lo aleja" in e["texto"] for e in ctl.log_desde(0)), 12)
+    p = ctl.posicion_dron(a[0])
+    lejos = math.hypot(p["x"] - p0["x"], p["y"] - p0["y"])
+    print("se alejó %.0f cm antes de cortar" % lejos)
+    assert not any("se ha alejado" in e["texto"] for e in ctl.log_desde(0)), "debe cortar antes del límite de 50 cm"

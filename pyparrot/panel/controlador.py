@@ -60,6 +60,7 @@ class Dron:
         self._pilotando = False        # si el hilo está enviando inclinaciones (PCMD flag 1)
         self._sin_etiqueta_desde = None
         self.sujecion_estado = None    # texto para la página: corrigiendo / sin etiqueta / esperando
+        self._alejandose_desde = None  # desde cuándo se aleja de su sitio pese a la corrección
 
     # ---------------- estado ----------------
     def vuelo(self):
@@ -835,6 +836,9 @@ class Controlador:
     SUJECION_MAX_EDAD = 0.5      # s: una posición más vieja no sirve para corregir
     SUJECION_PERDIDA_ATERRIZA = 3.0   # s sin ver la etiqueta en el aire -> aterriza
     SUJECION_MAX_DESVIO = 50.0   # cm lejos de su sitio -> aterriza (algo va mal)
+    SUJECION_ALEJA_DESVIO = 15.0      # cm: a partir de aquí se vigila si la corrección lo está alejando
+    SUJECION_ALEJA_VEL = 5.0          # cm/s alejándose de su sitio
+    SUJECION_ALEJA_TIEMPO = 1.0       # s seguidos alejándose -> la corrección empuja al revés: aterriza
     FUERZAS = {0.6: "suave", 1.0: "normal", 1.4: "fuerte"}
 
     def poner_sujecion(self, activa=None, fuerza=None):
@@ -929,6 +933,26 @@ class Controlador:
             if lec["visto"] != c.ultimo_visto:
                 c.ultimo_visto = lec["visto"]
                 c.paso(lec["x"], lec["y"], lec["rumbo"], lec["visto"])
+            # ¿se aleja de su sitio aunque se le corrige hacia él? Pasa con la orientación al revés
+            # (la corrección empuja hacia el lado contrario): se corta en 1 s en vez de esperar a los 50 cm
+            alejandose = False
+            if c.desvio is not None and c.desvio > self.SUJECION_ALEJA_DESVIO:
+                ex, ey = c.objetivo[0] - lec["x"], c.objetivo[1] - lec["y"]
+                alejandose = -(c.vel[0] * ex + c.vel[1] * ey) / c.desvio > self.SUJECION_ALEJA_VEL
+            if not alejandose:
+                d._alejandose_desde = None
+            elif d._alejandose_desde is None:
+                d._alejandose_desde = ahora
+            elif ahora - d._alejandose_desde > self.SUJECION_ALEJA_TIEMPO:
+                self.log("error", "%s: la corrección lo aleja de su sitio en vez de acercarlo: aterrizando. "
+                                  "Lo más probable es la orientación (¿morro al revés al pulsar «Fijar orientación»?)" % nombre)
+                self.evento(d, "sujecion_aterriza", "se aleja (desvio %.1f cm)" % c.desvio)
+                d._mando = None
+                d.control = None
+                d._alejandose_desde = None
+                d.sujecion_estado = None
+                d.encolar("aterrizar", d._aterrizar, urgente=True)
+                continue
             if c.desvio is not None and c.desvio > self.SUJECION_MAX_DESVIO:
                 self.log("error", "%s: se ha alejado %.0f cm de su sitio: aterrizando" % (nombre, c.desvio))
                 self.evento(d, "sujecion_aterriza", "desvio %.1f cm" % c.desvio)
