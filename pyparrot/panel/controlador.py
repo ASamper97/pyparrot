@@ -24,7 +24,7 @@ import time
 import pyparrot.networking.bleConnection as blec
 from pyparrot.panel.registro import Registro
 from pyparrot.Minidrone import Mambo
-from pyparrot.panel.sujecion import ControlPosicion
+from pyparrot.panel.sujecion import ControlPosicion, ControlToques
 
 FLYING = ("takingoff", "hovering", "flying")
 ESTADOS_ES = {"landed": "en tierra", "takingoff": "despegando", "hovering": "en el aire", "flying": "volando",
@@ -973,11 +973,11 @@ class Controlador:
     SUJECION_HZ = 20
     SUJECION_MAX_EDAD = 0.5      # s: una posición más vieja no sirve para corregir
     SUJECION_PERDIDA_ATERRIZA = 3.0   # s sin ver la etiqueta en el aire -> aterriza
-    SUJECION_MAX_DESVIO = 50.0   # cm lejos de su sitio -> aterriza (algo va mal)
+    SUJECION_MAX_DESVIO = 70.0   # cm lejos de su sitio -> aterriza (algo va mal; el tirón del despegue ya da 40)
     SUJECION_ALEJA_DESVIO = 15.0      # cm: a partir de aquí se vigila si la corrección lo está alejando
     SUJECION_ALEJA_VEL = 5.0          # cm/s alejándose de su sitio
     SUJECION_ALEJA_TIEMPO = 1.0       # s seguidos alejándose -> la corrección empuja al revés: aterriza
-    SUJECION_ESPERA_DESPEGUE = 1.5    # s tras quedarse en el aire sin corregir: el Mambo da un tirón al despegar
+    SUJECION_ESPERA_DESPEGUE = 3.0    # s tras quedarse en el aire sin corregir: el Mambo da un tirón de ~2,5 s al despegar
     FUERZAS = {0.6: "suave", 1.0: "normal", 1.4: "fuerte"}
 
     def poner_sujecion(self, activa=None, fuerza=None):
@@ -1066,7 +1066,11 @@ class Controlador:
                     if d.control is not None:
                         self.log("aviso", "%s: la cámara no ve su etiqueta, deja de corregir" % nombre)
                 elif d.control is not None and ahora - d._sin_etiqueta_desde > self.SUJECION_PERDIDA_ATERRIZA:
-                    self.log("error", "%s: %.0f s sin ver su etiqueta: aterrizando" % (nombre, self.SUJECION_PERDIDA_ATERRIZA))
+                    ds = getattr(d.control, "_desvios", [])
+                    pista = (". Se estaba alejando de su sitio a pesar de los toques: puede ser la orientación; "
+                             "haz una «Prueba de respuesta»"
+                             if getattr(d.control, "al_reves_seguidos", 0) or (len(ds) >= 2 and ds[-1] > ds[-2] + 3) else "")
+                    self.log("error", "%s: %.0f s sin ver su etiqueta: aterrizando%s" % (nombre, self.SUJECION_PERDIDA_ATERRIZA, pista))
                     self.evento(d, "sujecion_aterriza", "sin etiqueta")
                     d.control = None
                     d.encolar("aterrizar", d._aterrizar, urgente=True)
@@ -1076,7 +1080,7 @@ class Controlador:
             d._sin_etiqueta_desde = None
             if d.control is None:
                 objetivo = d.objetivo_despegue or (lec["x"], lec["y"])
-                d.control = ControlPosicion(objetivo, self.sujecion["fuerza"])
+                d.control = ControlToques(objetivo, self.sujecion["fuerza"])
                 self.log("info", "%s: su sitio es x %d, y %d cm" % (nombre, round(objetivo[0]), round(objetivo[1])))
                 self.evento(d, "sujecion_objetivo", "x=%.1f y=%.1f" % objetivo)
             c = d.control
@@ -1086,7 +1090,16 @@ class Controlador:
             # ¿se aleja de su sitio aunque se le corrige hacia él? Pasa con la orientación al revés
             # (la corrección empuja hacia el lado contrario): se corta en 1 s en vez de esperar a los 50 cm
             alejandose = False
-            if c.desvio is not None and c.desvio > self.SUJECION_ALEJA_DESVIO:
+            if getattr(c, "al_reves_seguidos", 0) >= 2:
+                self.log("error", "%s: dos toques seguidos lo han movido al lado contrario: aterrizando. Lo más probable "
+                                  "es la orientación: haz una «Prueba de respuesta»" % nombre)
+                self.evento(d, "sujecion_aterriza", "toques al revés")
+                d._mando = None
+                d.control = None
+                d.sujecion_estado = None
+                d.encolar("aterrizar", d._aterrizar, urgente=True)
+                continue
+            if getattr(c, "vigilar_alejamiento", True) and c.desvio is not None and c.desvio > self.SUJECION_ALEJA_DESVIO:
                 ex, ey = c.objetivo[0] - lec["x"], c.objetivo[1] - lec["y"]
                 alejandose = -(c.vel[0] * ex + c.vel[1] * ey) / c.desvio > self.SUJECION_ALEJA_VEL
             if not alejandose:
@@ -1105,7 +1118,8 @@ class Controlador:
                 continue
             if c.desvio is not None and c.desvio > self.SUJECION_MAX_DESVIO:
                 pista = (" mientras se le corregía hacia él: lo más probable es la orientación (¿morro al revés al "
-                         "pulsar «Fijar orientación»?). Haz una «Prueba de respuesta»" if d._alejandose_desde is not None else "")
+                         "pulsar «Fijar orientación»?). Haz una «Prueba de respuesta»"
+                         if d._alejandose_desde is not None or getattr(c, "al_reves_seguidos", 0) else "")
                 self.log("error", "%s: se ha alejado %.0f cm de su sitio%s: aterrizando" % (nombre, c.desvio, pista))
                 self.evento(d, "sujecion_aterriza", "desvio %.1f cm" % c.desvio)
                 d._mando = None
@@ -1113,7 +1127,14 @@ class Controlador:
                 d.sujecion_estado = None
                 d.encolar("aterrizar", d._aterrizar, urgente=True)
                 continue
-            d._mando = (c.salida[0], c.salida[1], ahora)
+            if hasattr(c, "mando"):
+                m = c.mando(ahora)
+                d._mando = (m[0], m[1], ahora) if m is not None else None
+                if getattr(c, "ultimo_resultado", None):
+                    self.registro.evento(nombre, d.address, "toque", c.ultimo_resultado, d.bateria(), v)
+                    c.ultimo_resultado = None
+            else:
+                d._mando = (c.salida[0], c.salida[1], ahora)
             d.sujecion_estado = "corrigiendo"
             # para ajustar en vuelos reales: cada 0,25 s una fila en el CSV
             if ahora - ultimo_reg.get(d.address, 0) >= 0.25:

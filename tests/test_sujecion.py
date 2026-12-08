@@ -76,6 +76,17 @@ def esperar(cond, timeout=10):
     return False
 
 
+def desvio_medio(ctl, address, p0, segundos):
+    """Distancia media a p0 durante unos segundos (con toques el dron va y viene alrededor de su sitio)."""
+    ds = []
+    fin = time.monotonic() + segundos
+    while time.monotonic() < fin:
+        p = ctl.posicion_dron(address)
+        ds.append(math.hypot(p["x"] - p0["x"], p["y"] - p0["y"]))
+        time.sleep(0.1)
+    return sum(ds) / len(ds)
+
+
 def preparar(ctl):
     ctl.buscar(1)
     assert esperar(lambda: len(ctl.drones) == 2)
@@ -100,17 +111,16 @@ def test_mantiene_su_sitio_frente_a_la_deriva(ctl):
     assert ctl.poner_sujecion(activa=True)["ok"]
     assert ctl.despegar([a[0]])["ok"]
     assert esperar(lambda: ctl.drones[a[0]].vuelo() == "hovering")
-    time.sleep(9)
-    p = ctl.posicion_dron(a[0])
+    time.sleep(5)
     d = ctl.drones[a[0]]
     assert d.control is not None and d.sujecion_estado == "corrigiendo"
-    # sin corregir, en 9 s habría derivado unos 180 cm; corrigiendo, sigue cerca de donde despegó
-    desvio = math.hypot(p["x"] - p0["x"], p["y"] - p0["y"])
-    print("desvío tras 9 s manteniendo posición: %.1f cm" % desvio)
-    assert desvio < 12, (p0, p)
+    # sin corregir, en 9 s habría derivado unos 90 cm; corrigiendo por toques, va y viene alrededor de su sitio
+    desvio = desvio_medio(ctl, a[0], p0, 4)
+    print("desvío medio manteniendo posición: %.1f cm" % desvio)
+    assert desvio < 12, desvio
     assert ctl.drones[a[0]].mambo is not None
     sd = list(simulador.DRONES.values())[0]
-    assert any(f == 1 for f, *_ in sd.pcmd[-20:]), "debería estar enviando inclinaciones (PCMD flag 1)"
+    assert any(f == 1 for f, *_ in sd.pcmd[-80:]), "debería estar dando toques (PCMD flag 1)"
     # al aterrizar deja de pilotar enseguida
     ctl.aterrizar([a[0]])
     assert esperar(lambda: ctl.drones[a[0]].vuelo() == "landed")
@@ -172,9 +182,8 @@ def test_etiqueta_girada_45_se_corrige_con_fijar_orientacion(ctl):
     assert ctl.poner_sujecion(activa=True)["ok"]
     assert ctl.despegar([a[0]])["ok"]
     assert esperar(lambda: ctl.drones[a[0]].vuelo() == "hovering")
-    time.sleep(7)
-    p = ctl.posicion_dron(a[0])
-    assert math.hypot(p["x"] - p0["x"], p["y"] - p0["y"]) < 12, (p0, p)
+    time.sleep(4)
+    assert desvio_medio(ctl, a[0], p0, 3) < 12
     ctl.aterrizar(None)
 
 
@@ -194,6 +203,9 @@ def test_tamano_de_etiqueta(ctl):
 def test_orientacion_al_reves_aterriza_enseguida(ctl):
     # la etiqueta del Dron 1 está girada 180° y no se ha fijado la orientación: la corrección empuja al revés
     a = preparar(ctl)
+    ctl.camara.simulada.DERIVA_CM_S = 4.0       # el campo simulado mide 1,3 m de alto: con más deriva se sale antes
+    ctl.camara.simulada.drones[1][:2] = [-45.0, 25.0]   # más hacia el centro (sin pisar la etiqueta del dron 2)
+    time.sleep(0.5)
     ctl.camara.simulada.giro_etiqueta[1] = 180.0
     assert esperar(lambda: abs(ctl.posicion_dron(a[0])["rumbo"] - 180) < 3)
     p0 = ctl.posicion_dron(a[0])
@@ -201,8 +213,9 @@ def test_orientacion_al_reves_aterriza_enseguida(ctl):
     assert ctl.despegar([a[0]])["ok"]
     # aterriza y el registro apunta a la orientación (por la regla de 1 s o por la de 50 cm, la que llegue antes)
     ok = esperar(lambda: ctl.drones[a[0]].vuelo() in ("landing", "landed") and
-                 any("la orientación" in e["texto"] for e in ctl.log_desde(0)), 12)
-    assert ok, [e["texto"] for e in ctl.log_desde(0)][-8:]
+                 any("la orientación" in e["texto"] for e in ctl.log_desde(0)), 20)
+    assert ok, [e["texto"] for e in ctl.log_desde(0)][-4:]
+    print([e["texto"] for e in ctl.log_desde(0)][-2:])
     p = ctl.posicion_dron(a[0])
     lejos = math.hypot(p["x"] - p0["x"], p["y"] - p0["y"])
     print("se alejó %.0f cm antes de cortar" % lejos)
@@ -250,7 +263,7 @@ def test_mantener_espera_a_que_pase_el_tiron(ctl):
     assert esperar(lambda: d.vuelo() == "hovering")
     time.sleep(0.8)
     assert d.sujecion_estado == "esperando" and d.control is None      # aún no corrige
-    assert esperar(lambda: d.sujecion_estado == "corrigiendo", 3)
+    assert esperar(lambda: d.sujecion_estado == "corrigiendo", 5)
     ctl.aterrizar(None)
 
 
