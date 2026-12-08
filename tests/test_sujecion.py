@@ -168,6 +168,31 @@ def test_si_se_aleja_demasiado_aterriza(ctl):
     assert esperar(lambda: d.vuelo() in ("landing", "landed"), 4)
 
 
+def test_limite_de_alejamiento_40_cm(ctl):
+    # umbral provisional del hito 3.3: a 25 cm de su sitio sigue volando; a 45 cm aterriza
+    assert Controlador.SUJECION_MAX_DESVIO == 40.0
+    a = preparar(ctl)
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    d = ctl.drones[a[0]]
+    assert esperar(lambda: d.sujecion_estado == "corrigiendo", 6)
+    objetivo = d.control.objetivo
+    real = ctl.camara.lectura
+    distancia = {"cm": 25.0}
+    def vista(n):
+        # la cámara «ve» el dron justo a esa distancia de su sitio (a su derecha)
+        e = real(n)
+        if e is not None:
+            e = dict(e, x=objetivo[0] + distancia["cm"], y=objetivo[1])
+        return e
+    ctl.camara.lectura = vista
+    time.sleep(2.0)
+    assert d.vuelo() in ("hovering", "flying"), [e["texto"] for e in ctl.log_desde(0)][-3:]
+    distancia["cm"] = 45.0
+    assert esperar(lambda: d.vuelo() in ("landing", "landed"), 3)
+    assert any("se ha alejado" in e["texto"] for e in ctl.log_desde(0))
+
+
 def test_etiqueta_girada_45_se_corrige_con_fijar_orientacion(ctl):
     a = preparar(ctl)
     sim = ctl.camara.simulada
@@ -211,15 +236,16 @@ def test_orientacion_al_reves_aterriza_enseguida(ctl):
     p0 = ctl.posicion_dron(a[0])
     assert ctl.poner_sujecion(activa=True)["ok"]
     assert ctl.despegar([a[0]])["ok"]
-    # aterriza y el registro apunta a la orientación (por la regla de 1 s o por la de 50 cm, la que llegue antes)
+    # aterriza por la primera norma que salte: la de orientación (toques que lo alejan, con aviso de orientación)
+    # o, desde el hito 3.3, la de 40 cm, que suele llegar antes y entonces no da la pista de la orientación
     ok = esperar(lambda: ctl.drones[a[0]].vuelo() in ("landing", "landed") and
-                 any("la orientación" in e["texto"] for e in ctl.log_desde(0)), 20)
+                 any("la orientación" in e["texto"] or "se ha alejado" in e["texto"] for e in ctl.log_desde(0)), 20)
     assert ok, [e["texto"] for e in ctl.log_desde(0)][-4:]
     print([e["texto"] for e in ctl.log_desde(0)][-2:])
     p = ctl.posicion_dron(a[0])
     lejos = math.hypot(p["x"] - p0["x"], p["y"] - p0["y"])
     print("se alejó %.0f cm antes de cortar" % lejos)
-    assert lejos < 80
+    assert lejos < 60
 
 
 def test_prueba_de_respuesta(ctl):

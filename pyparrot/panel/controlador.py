@@ -973,7 +973,9 @@ class Controlador:
     SUJECION_HZ = 20
     SUJECION_MAX_EDAD = 0.5      # s: una posición más vieja no sirve para corregir
     SUJECION_PERDIDA_ATERRIZA = 3.0   # s sin ver la etiqueta en el aire -> aterriza
-    SUJECION_MAX_DESVIO = 70.0   # cm lejos de su sitio -> aterriza (algo va mal; el tirón del despegue ya da 40)
+    # cm lejos de su sitio -> aterriza. Provisional (hito 3.3, no validado en vuelo): a la altura de vuelo la
+    # cámara ve unos ±50 cm en el eje corto, así que el límite debe saltar antes de que el dron salga de la imagen
+    SUJECION_MAX_DESVIO = 40.0
     SUJECION_ALEJA_DESVIO = 15.0      # cm: a partir de aquí se vigila si la corrección lo está alejando
     SUJECION_ALEJA_VEL = 5.0          # cm/s alejándose de su sitio
     SUJECION_ALEJA_TIEMPO = 1.0       # s seguidos alejándose -> la corrección empuja al revés: aterriza
