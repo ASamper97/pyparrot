@@ -15,6 +15,7 @@ Seguridad:
 import asyncio
 import collections
 import json
+import math
 import os
 import re
 import threading
@@ -61,6 +62,8 @@ class Dron:
         self._sin_etiqueta_desde = None
         self.sujecion_estado = None    # texto para la página: corrigiendo / sin etiqueta / esperando
         self._alejandose_desde = None  # desde cuándo se aleja de su sitio pese a la corrección
+        self._en_aire_desde = None     # desde cuándo está en el aire (la corrección espera a que pase el tirón)
+        self.prueba_activa = False     # "Prueba de respuesta" en curso: manda ella, no "Mantener posición"
 
     # ---------------- estado ----------------
     def vuelo(self):
@@ -356,6 +359,70 @@ class Dron:
             self.mambo.turn_degrees(grados)
 
 
+
+def analizar_respuesta(muestras, retrasos=(0.1, 0.15, 0.2, 0.25, 0.3, 0.4)):
+    """
+    A partir de la trayectoria durante los empujones de la "Prueba de respuesta", calcula cómo responde el
+    dron a las órdenes. Modelo, en el plano del suelo: aceleración = K · orden + deriva constante, donde la orden
+    es (roll, pitch) girada con el rumbo que ve la cámara. Se ajusta por mínimos cuadrados sobre las posiciones
+    (doble integral de la orden, con el retraso que mejor encaja).
+    K se descompone en un giro (lo normal) y un espejo (un eje invertido):
+      - giro: cuántos grados está desviada la respuesta respecto a la flecha (0° = bien, 180° = al revés)
+      - fuerza: cm/s² por cada % de inclinación
+    Devuelve None si no hay datos suficientes.
+    """
+    import numpy as np
+    m = [s for s in muestras if s[1] not in ("espera",)]
+    if len(m) < 30:
+        return None
+    t = np.array([s[0] for s in m]); t = t - t[0]
+    px = np.array([s[2] for s in m]); py = np.array([s[3] for s in m])
+    r = np.radians([s[4] for s in m])
+    roll = np.array([s[5] for s in m], float); pitch = np.array([s[6] for s in m], float)
+    # orden en el plano del suelo: delante = (sen r, cos r), derecha = (cos r, -sen r)
+    ux = pitch * np.sin(r) + roll * np.cos(r)
+    uy = pitch * np.cos(r) - roll * np.sin(r)
+
+    def doble_integral(u, retraso):
+        ud = np.interp(t - retraso, t, u, left=0.0)
+        v = np.concatenate([[0.0], np.cumsum((ud[1:] + ud[:-1]) / 2 * np.diff(t))])
+        return np.concatenate([[0.0], np.cumsum((v[1:] + v[:-1]) / 2 * np.diff(t))])
+
+    mejor = None
+    for ret in retrasos:
+        Ux, Uy = doble_integral(ux, ret), doble_integral(uy, ret)
+        A = np.stack([np.ones_like(t), t, t * t / 2, Ux, Uy], 1)
+        cx, rx, _, _ = np.linalg.lstsq(A, px, rcond=None)
+        cy, ry, _, _ = np.linalg.lstsq(A, py, rcond=None)
+        err = float(np.sum((A @ cx - px) ** 2) + np.sum((A @ cy - py) ** 2))
+        if mejor is None or err < mejor[0]:
+            mejor = (err, ret, cx, cy)
+    err, ret, cx, cy = mejor
+    kxx, kxy, kyx, kyy = cx[3], cx[4], cy[3], cy[4]
+    # K = giro·escala + espejo
+    rot_c, rot_s = (kxx + kyy) / 2, (kyx - kxy) / 2
+    ref_c, ref_s = (kxx - kyy) / 2, (kxy + kyx) / 2
+    fuerza = math.hypot(rot_c, rot_s)
+    espejo = math.hypot(ref_c, ref_s)
+    giro = -math.degrees(math.atan2(rot_s, rot_c))          # en el mismo sentido que el rumbo (horario)
+    giro = (giro + 180) % 360 - 180
+    var = float(np.sum((px - px.mean()) ** 2) + np.sum((py - py.mean()) ** 2))
+    ajuste = 1 - err / var if var > 0 else 0.0
+    if fuerza < 0.3 and espejo < 0.3:
+        veredicto, texto = "sin_efecto", "casi no responde a las órdenes (fuerza %.2f)" % fuerza
+    elif espejo > fuerza:
+        veredicto, texto = "espejo", ("UN EJE RESPONDE AL REVÉS que el otro (espejo %.2f frente a %.2f): "
+                                      "no se arregla girando la etiqueta" % (espejo, fuerza))
+    elif abs(giro) <= 30:
+        veredicto, texto = "bien", "responde BIEN: hacia donde apunta su flecha (desviación %+.0f°, fuerza %.2f cm/s² por %%)" % (giro, fuerza)
+    elif abs(giro) >= 150:
+        veredicto, texto = "al_reves", "responde AL REVÉS: hacia el lado contrario a su flecha (%+.0f°, fuerza %.2f)" % (giro, fuerza)
+    else:
+        veredicto, texto = "girado", "responde GIRADO %+.0f° respecto a su flecha (fuerza %.2f)" % (giro, fuerza)
+    texto += "; retraso %.2f s, ajuste %.0f %%, %d muestras" % (ret, 100 * ajuste, len(m))
+    return {"giro": giro, "fuerza": fuerza, "espejo": espejo, "retraso": ret, "ajuste": ajuste,
+            "muestras": len(m), "veredicto": veredicto, "texto": texto}
+
 class Controlador:
     def __init__(self, bateria_minima=20, archivo_etiquetas="drones.json", simulado=False):
         self.bateria_minima = bateria_minima
@@ -377,6 +444,7 @@ class Controlador:
         self.camara = None                  # se crea al iniciar la cámara (requiere OpenCV)
         self._ultimo_registro_pos = 0.0
         self.sujecion = {"activa": False, "fuerza": 1.0}
+        self.ultima_prueba = {}                 # address -> resultado de la última "Prueba de respuesta"
         threading.Thread(target=self._vigilancia, name="vigilancia", daemon=True).start()
         threading.Thread(target=self._bucle_sujecion, name="sujecion", daemon=True).start()
         self.log("info", "Panel iniciado en modo %s" % ("SIMULADO" if simulado else "REAL (Bluetooth)"))
@@ -839,6 +907,7 @@ class Controlador:
     SUJECION_ALEJA_DESVIO = 15.0      # cm: a partir de aquí se vigila si la corrección lo está alejando
     SUJECION_ALEJA_VEL = 5.0          # cm/s alejándose de su sitio
     SUJECION_ALEJA_TIEMPO = 1.0       # s seguidos alejándose -> la corrección empuja al revés: aterriza
+    SUJECION_ESPERA_DESPEGUE = 1.5    # s tras quedarse en el aire sin corregir: el Mambo da un tirón al despegar
     FUERZAS = {0.6: "suave", 1.0: "normal", 1.4: "fuerte"}
 
     def poner_sujecion(self, activa=None, fuerza=None):
@@ -893,6 +962,8 @@ class Controlador:
             self.sujecion["activa"] = False
             self.log("aviso", "La cámara se ha detenido: «Mantener posición» desactivado")
         for d in list(self.drones.values()):
+            if d.prueba_activa:
+                continue                      # la "Prueba de respuesta" manda sus propias órdenes
             if not activa or d.estado != "conectado":
                 d._mando = None
                 continue
@@ -900,10 +971,19 @@ class Controlador:
             v = d.vuelo()
             if v not in ("hovering", "flying") or ahora <= d._aterrizar_hasta:
                 d._mando = None
+                d._en_aire_desde = None
                 if v in ("landed", "landing", "emergency"):
                     d.control = None
                     d._sin_etiqueta_desde = None
                 d.sujecion_estado = "esperando" if v in ("takingoff",) else None
+                continue
+            # al despegar, el Mambo da un tirón de 20-40 cm en el primer segundo y medio: se deja que lo
+            # resuelva él solo y la corrección empieza después (su sitio sigue siendo donde despegó)
+            if d._en_aire_desde is None:
+                d._en_aire_desde = ahora
+            if ahora - d._en_aire_desde < self.SUJECION_ESPERA_DESPEGUE:
+                d._mando = None
+                d.sujecion_estado = "esperando"
                 continue
             n = self.numero_etiqueta(d.address)
             lec = cam.lectura(n) if n is not None else None
@@ -954,7 +1034,9 @@ class Controlador:
                 d.encolar("aterrizar", d._aterrizar, urgente=True)
                 continue
             if c.desvio is not None and c.desvio > self.SUJECION_MAX_DESVIO:
-                self.log("error", "%s: se ha alejado %.0f cm de su sitio: aterrizando" % (nombre, c.desvio))
+                pista = (" mientras se le corregía hacia él: lo más probable es la orientación (¿morro al revés al "
+                         "pulsar «Fijar orientación»?). Haz una «Prueba de respuesta»" if d._alejandose_desde is not None else "")
+                self.log("error", "%s: se ha alejado %.0f cm de su sitio%s: aterrizando" % (nombre, c.desvio, pista))
                 self.evento(d, "sujecion_aterriza", "desvio %.1f cm" % c.desvio)
                 d._mando = None
                 d.control = None
@@ -970,6 +1052,108 @@ class Controlador:
                                      "x=%.1f y=%.1f rumbo=%.0f obj=%.1f,%.1f desvio=%.1f vx=%.1f vy=%.1f roll=%d pitch=%d"
                                      % (lec["x"], lec["y"], lec["rumbo"], c.objetivo[0], c.objetivo[1], c.desvio,
                                         c.vel[0], c.vel[1], c.salida[0], c.salida[1]), d.bateria(), v)
+
+    # ---------------- prueba de respuesta: hacia dónde y con cuánta fuerza responde a cada orden ----------------
+    PRUEBA_ESPERA = 1.5        # s quieto tras quedarse en el aire (pasa el tirón del despegue)
+    PRUEBA_FUERZA = 20         # % de inclinación de cada empujón
+    PRUEBA_EMPUJON = 0.5       # s que dura cada empujón
+    PRUEBA_VUELTAS = 2         # veces que se repite delante-atrás-derecha-izquierda (seguidos: se compensan)
+    PRUEBA_MAX_DESVIO = 90.0   # cm desde donde despegó -> se corta y aterriza
+    PRUEBA_FASES = (("delante", 0, 1), ("atras", 0, -1), ("derecha", 1, 0), ("izquierda", -1, 0))
+
+    def prueba_respuesta(self, addresses):
+        sel = self._sel(addresses or [])
+        if len(sel) != 1:
+            return {"ok": False, "error": "Selecciona un solo dron para la prueba de respuesta"}
+        d = sel[0]
+        cam = self.camara
+        if cam is None or not cam.activa:
+            return {"ok": False, "error": "Inicia la cámara antes de la prueba de respuesta"}
+        if self.sujecion["activa"]:
+            return {"ok": False, "error": "Desactiva «Mantener posición» antes de la prueba de respuesta"}
+        n = self.numero_etiqueta(d.address)
+        if n is None:
+            return {"ok": False, "error": "Ponle de nombre «Dron N» para que la cámara sepa cuál es su etiqueta"}
+        p = self.posicion_dron(d.address)
+        if p is None:
+            return {"ok": False, "error": "La cámara no ve la etiqueta de %s" % self.nombre(d.address)}
+        if d.prueba_activa:
+            return {"ok": False, "error": "Ya hay una prueba en marcha"}
+        r = self.despegar([d.address])
+        if not r.get("ok"):
+            return r
+        d.prueba_activa = True
+        threading.Thread(target=self._hilo_prueba, args=(d, n, (p["x"], p["y"])), name="prueba", daemon=True).start()
+        self.log("info", "Prueba de respuesta de %s: espera %.1f s quieto y luego recibe empujones cortos de %d %% "
+                         "(delante, atrás, derecha, izquierda, %d veces); después aterriza solo"
+                 % (self.nombre(d.address), self.PRUEBA_ESPERA, self.PRUEBA_FUERZA, self.PRUEBA_VUELTAS))
+        return {"ok": True}
+
+    def _hilo_prueba(self, d, n, inicio):
+        nombre = self.nombre(d.address)
+        cam = self.camara
+        muestras = []                                   # (t, fase, x, y, rumbo, roll, pitch)
+        motivo = None
+        ultimo = [None]
+
+        def leer(fase, roll, pitch):
+            ahora = time.monotonic()
+            if d.vuelo() not in ("hovering", "flying") or ahora <= d._aterrizar_hasta or not d.prueba_activa:
+                return "se interrumpió (aterrizaje o pérdida de vuelo)"
+            lec = cam.lectura(n) if cam is not None else None
+            if lec is None or ahora - lec["visto"] > 1.0:
+                return "la cámara perdió su etiqueta"
+            if math.hypot(lec["x"] - inicio[0], lec["y"] - inicio[1]) > self.PRUEBA_MAX_DESVIO:
+                return "se alejó más de %d cm de donde despegó" % self.PRUEBA_MAX_DESVIO
+            if lec["visto"] != ultimo[0]:
+                ultimo[0] = lec["visto"]
+                muestras.append((lec["visto"], fase, lec["x"], lec["y"], lec["rumbo"], roll, pitch))
+                self.registro.evento(nombre, d.address, "prueba", "fase=%s x=%.1f y=%.1f rumbo=%.1f roll=%d pitch=%d"
+                                     % (fase, lec["x"], lec["y"], lec["rumbo"], roll, pitch), d.bateria(), d.vuelo())
+            return None
+
+        try:
+            t0 = time.monotonic()
+            while d.vuelo() not in ("hovering", "flying"):
+                if time.monotonic() - t0 > 10:
+                    motivo = "no llegó a quedarse en el aire"
+                    return
+                time.sleep(0.05)
+            plan = [("espera", 0, 0, self.PRUEBA_ESPERA)]
+            for _ in range(self.PRUEBA_VUELTAS):
+                for fase, sr, sp in self.PRUEBA_FASES:
+                    plan.append((fase, sr * self.PRUEBA_FUERZA, sp * self.PRUEBA_FUERZA, self.PRUEBA_EMPUJON))
+            for fase, roll, pitch, dur in plan:
+                ti = time.monotonic()
+                while time.monotonic() - ti < dur:
+                    motivo = leer(fase, roll, pitch)
+                    if motivo:
+                        return
+                    # empujones: se pilota (PCMD flag 1); en la espera el Mambo se pilota solo
+                    d._mando = (roll, pitch, time.monotonic()) if (roll or pitch) else None
+                    time.sleep(0.02)
+            leer("fin", 0, 0)
+        except Exception as e:
+            motivo = "error: %s" % e
+        finally:
+            d._mando = None
+            d.prueba_activa = False
+            self.aterrizar([d.address])
+            if motivo:
+                self.log("aviso", "%s: prueba de respuesta interrumpida: %s" % (nombre, motivo))
+                self.evento(d, "prueba_interrumpida", motivo)
+            try:
+                res = analizar_respuesta(muestras)
+            except Exception as e:
+                res = None
+                self.log("aviso", "%s: no se pudo analizar la prueba (%s)" % (nombre, e))
+            if res is not None:
+                self.ultima_prueba[d.address] = res
+                self.log("ok" if res["veredicto"] == "bien" else "aviso", "%s, prueba de respuesta: %s" % (nombre, res["texto"]))
+                self.evento(d, "prueba_resultado", "giro=%.1f fuerza=%.2f espejo=%.2f ajuste=%.2f muestras=%d veredicto=%s"
+                            % (res["giro"], res["fuerza"], res["espejo"], res["ajuste"], res["muestras"], res["veredicto"]))
+            elif not motivo:
+                self.log("aviso", "%s: la prueba no dio datos suficientes para analizarla" % nombre)
 
     # ---------------- vigilancia ----------------
     def _vigilancia(self):

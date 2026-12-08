@@ -136,11 +136,11 @@ class FuenteSimulada:
       un pequeño empuje constante hacia atrás (el mismo defecto, visto como aceleración).
     - La imagen llega con un retraso, como la de un móvil por wifi.
     """
-    PX_POR_CM = 8.0
+    PX_POR_CM = 5.5              # 1280 px = 2,3 m de ancho, parecido a la cámara real
     DERIVA_CM_S = 20.0          # deriva hacia atrás con el Mambo pilotándose solo
     ACEL_POR_PCT = 2.6          # cm/s² por cada % de inclinación ordenada
     ROZAMIENTO = 0.8            # 1/s
-    EMPUJE_ATRAS = 20.0         # cm/s² hacia atrás (con inclinación 0 iría a 25 cm/s)
+    EMPUJE_ATRAS = 8.0          # cm/s² hacia atrás (con inclinación 0 iría a 10 cm/s, como en los vuelos reales)
     RETRASO_S = 0.15            # retraso de la imagen
 
     def __init__(self, ancho=1280, alto=720):
@@ -175,7 +175,8 @@ class FuenteSimulada:
     def _mover(self, num, d, dt, ahora):
         while len(d) < 5:
             d.append(0.0)
-        if not self._volando(num):
+        sd = self._sim(num)
+        if sd is None or sd.state not in (2, 3, 4):     # en el suelo o despegando: quieto (despega recto)
             d[3] = d[4] = 0.0
             return
         r = math.radians(d[2])

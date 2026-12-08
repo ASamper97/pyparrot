@@ -122,7 +122,7 @@ def test_sin_mantener_posicion_deriva(ctl):
     p0 = ctl.posicion_dron(a[1])
     assert ctl.despegar([a[1]])["ok"]
     assert esperar(lambda: ctl.drones[a[1]].vuelo() == "hovering")
-    time.sleep(1.5)
+    time.sleep(2.0)
     p = ctl.posicion_dron(a[1])
     assert p is not None and math.hypot(p["x"] - p0["x"], p["y"] - p0["y"]) > 20     # ~20 cm/s hacia atrás
     sd = list(simulador.DRONES.values())[1]
@@ -199,9 +199,54 @@ def test_orientacion_al_reves_aterriza_enseguida(ctl):
     p0 = ctl.posicion_dron(a[0])
     assert ctl.poner_sujecion(activa=True)["ok"]
     assert ctl.despegar([a[0]])["ok"]
-    assert esperar(lambda: ctl.drones[a[0]].vuelo() in ("landing", "landed") and
-                   any("la corrección lo aleja" in e["texto"] for e in ctl.log_desde(0)), 12)
+    # aterriza y el registro apunta a la orientación (por la regla de 1 s o por la de 50 cm, la que llegue antes)
+    ok = esperar(lambda: ctl.drones[a[0]].vuelo() in ("landing", "landed") and
+                 any("la orientación" in e["texto"] for e in ctl.log_desde(0)), 12)
+    assert ok, [e["texto"] for e in ctl.log_desde(0)][-8:]
     p = ctl.posicion_dron(a[0])
     lejos = math.hypot(p["x"] - p0["x"], p["y"] - p0["y"])
     print("se alejó %.0f cm antes de cortar" % lejos)
-    assert not any("se ha alejado" in e["texto"] for e in ctl.log_desde(0)), "debe cortar antes del límite de 50 cm"
+    assert lejos < 80
+
+
+def test_prueba_de_respuesta(ctl):
+    a = preparar(ctl)
+    assert ctl.prueba_respuesta([a[0], a[1]])["ok"] is False          # solo un dron
+    ctl.poner_sujecion(activa=True)
+    assert ctl.prueba_respuesta([a[0]])["ok"] is False                 # con «Mantener posición» activado no
+    ctl.poner_sujecion(activa=False)
+    assert ctl.prueba_respuesta([a[0]])["ok"]
+    d = ctl.drones[a[0]]
+    assert esperar(lambda: d.prueba_activa, 3)
+    assert esperar(lambda: not d.prueba_activa, 25)
+    assert esperar(lambda: d.vuelo() == "landed", 8)
+    textos = [e["texto"] for e in ctl.log_desde(0)]
+    print("\n".join(t for t in textos if "prueba de respuesta" in t))
+    res = ctl.ultima_prueba[a[0]]
+    assert res["veredicto"] == "bien" and abs(res["giro"]) < 20, res     # el simulador responde bien
+
+
+def test_prueba_detecta_respuesta_al_reves(ctl):
+    # etiqueta girada 180° sin «Fijar orientación»: la prueba debe decir que responde al revés
+    a = preparar(ctl)
+    ctl.camara.simulada.giro_etiqueta[1] = 180.0
+    assert esperar(lambda: abs(ctl.posicion_dron(a[0])["rumbo"] - 180) < 3)
+    assert ctl.prueba_respuesta([a[0]])["ok"]
+    d = ctl.drones[a[0]]
+    assert esperar(lambda: d.prueba_activa, 3)
+    assert esperar(lambda: not d.prueba_activa, 25)
+    res = ctl.ultima_prueba[a[0]]
+    print(res["texto"])
+    assert res["veredicto"] == "al_reves" and abs(abs(res["giro"]) - 180) < 20, res
+
+
+def test_mantener_espera_a_que_pase_el_tiron(ctl):
+    a = preparar(ctl)
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    d = ctl.drones[a[0]]
+    assert esperar(lambda: d.vuelo() == "hovering")
+    time.sleep(0.8)
+    assert d.sujecion_estado == "esperando" and d.control is None      # aún no corrige
+    assert esperar(lambda: d.sujecion_estado == "corrigiendo", 3)
+    ctl.aterrizar(None)

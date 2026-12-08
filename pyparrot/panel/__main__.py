@@ -162,6 +162,7 @@ def crear_handler(ctl):
                 "/api/camara/ajustes": lambda: ctl.camara_ajustes(p.get("lado_cm")),
                 "/api/camara/orientacion": lambda: ctl.fijar_orientacion(),
                 "/api/sujecion": lambda: ctl.poner_sujecion(p.get("activa"), p.get("fuerza")),
+                "/api/prueba": lambda: ctl.prueba_respuesta(p.get("drones")),
                 "/api/compensacion": lambda: ctl.ajustar_compensacion(p.get("address", ""), p.get("eje", ""),
                                                                     p.get("delta"), p.get("valor")),
                 "/api/etiqueta": lambda: ctl.poner_etiqueta(p.get("address", ""), p.get("etiqueta", "")),

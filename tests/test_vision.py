@@ -6,6 +6,7 @@ from pyparrot.panel.vision import FuenteSimulada, detectar, _detector
 
 def test_posicion_y_rumbo_precisos():
     f = FuenteSimulada()
+    f.PX_POR_CM = 8.0            # etiquetas de 40 px: aquí se mide la precisión del cálculo, no el tamaño límite
     casos = {1: (-60, 20, 0), 2: (0, 0, 90), 3: (45, -30, 200), 4: (60, 25, 315), 5: (-20, -35, 30)}
     for k, v in casos.items():
         f.drones[k] = list(v)

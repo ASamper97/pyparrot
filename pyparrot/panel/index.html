@@ -219,6 +219,7 @@
       <select id="holdFuerza" title="Cuánto corrige: «Suave» si oscila, «Fuerte» si no llega a frenar la deriva">
         <option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.4">Fuerte</option>
       </select>
+      <button id="pruebaBtn" title="Con un solo dron: despega, espera quieto y recibe 4 empujones suaves (delante, atrás, derecha, izquierda). Mide hacia dónde y cuánto responde a cada orden.">Prueba de respuesta</button>
     </div>
     <div class="vista">
       <div class="plano"><canvas id="mapa"></canvas></div>
@@ -247,7 +248,7 @@
     <div class="list" id="mList"></div>
     <div class="problems" id="mProblems" style="display:none"></div>
     <div class="hold" id="mHold" style="display:none"></div>
-    <div class="box">
+    <div class="box" id="mModo">
       <label><input type="radio" name="mode" value="test" checked>
         <span>Vuelo de prueba: se mantienen <input type="number" id="mSecs" value="5" min="1" max="60"> s y aterrizan solos</span></label>
       <label><input type="radio" name="mode" value="stay"><span>Quedarse en el aire hasta que pulse Aterrizar</span></label>
@@ -404,6 +405,7 @@ function renderCam() {
   }
   renderNivel(cam);
   $("#fijarOri").disabled = !cam.activa;
+  $("#pruebaBtn").disabled = !cam.activa;
   if (cam.lado_cm && document.activeElement !== $("#tagSize")) {
     const v = String(cam.lado_cm);
     if (![...$("#tagSize").options].some(o => o.value === v)) $("#tagSize").add(new Option("Etiquetas de " + v.replace(".", ",") + " cm", v));
@@ -650,7 +652,11 @@ const checks = () => [...document.querySelectorAll("#mChecks input")];
 function updateGo() { $("#mGo").disabled = !checks().every(c => c.checked) || $("#mProblems").style.display !== "none"; }
 checks().forEach(c => c.addEventListener("change", updateGo));
 
+let modalModo = "despegar";
 $("#takeoff").onclick = async () => {
+  modalModo = "despegar";
+  $("#mModo").style.display = "";
+  $("#mGo").textContent = "Despegar";
   const s = selected();
   const sd = state.drones.filter(d => sel.has(d.address));
   $("#mTitle").textContent = "Despegar " + s.length + (s.length === 1 ? " dron" : " drones");
@@ -669,8 +675,37 @@ $("#takeoff").onclick = async () => {
   updateGo();
   modal.classList.add("open");
 };
+$("#pruebaBtn").onclick = async () => {
+  const s = selected();
+  const sd = state.drones.filter(d => sel.has(d.address));
+  modalModo = "prueba";
+  $("#mModo").style.display = "none";
+  $("#mGo").textContent = "Empezar prueba";
+  $("#mTitle").textContent = "Prueba de respuesta" + (sd.length === 1 ? ": " + droneName(sd[0]) : "");
+  $("#mSub").innerHTML = "Despega, espera 1,5 s a que pase el tirón y recibe 8 empujones cortos seguidos de 0,5 s " +
+    "(delante, atrás, derecha, izquierda, dos veces), que se compensan entre sí. Unos 6 s en el aire; luego aterriza solo. " +
+    "Al acabar, el registro dice si responde bien, al revés o girado. Deja al menos 1,5 m libres alrededor.";
+  $("#mList").textContent = sd.map(d => droneName(d) + (d.bateria != null ? " (" + d.bateria + "%)" : "")).join(" · ");
+  const probs = [];
+  if (s.length !== 1) probs.push("Selecciona un solo dron");
+  if (!(state.camara && state.camara.activa)) probs.push("Inicia la cámara");
+  if (state.sujecion && state.sujecion.activa) probs.push("Desactiva «Mantener posición»");
+  if (sd.length === 1 && !sd[0].pos) probs.push("La cámara no ve su etiqueta");
+  if (s.length) { const r = await api("/api/comprobar", { drones: s }); (r.problemas || (r.ok ? [] : [r.error])).forEach(p => probs.push(p)); }
+  $("#mHold").style.display = "none";
+  $("#mProblems").style.display = probs.length ? "block" : "none";
+  $("#mProblems").innerHTML = probs.length ? "<b>No se puede hacer la prueba:</b><br>" + probs.map(esc).join("<br>") : "";
+  checks().forEach(c => c.checked = false);
+  updateGo();
+  modal.classList.add("open");
+};
 $("#mCancel").onclick = () => modal.classList.remove("open");
 $("#mGo").onclick = async () => {
+  if (modalModo === "prueba") {
+    modal.classList.remove("open");
+    await api("/api/prueba", { drones: selected() });
+    return;
+  }
   const mode = document.querySelector("input[name=mode]:checked").value;
   const secs = Math.max(1, Math.min(60, parseInt($("#mSecs").value || "5", 10)));
   modal.classList.remove("open");
