@@ -296,6 +296,7 @@ class Camara:
         self._t_inclinacion = 0.0
         self.lado_cm = LADO_ETIQUETA_CM     # tamaño real del cuadrado negro impreso
         self.giros = {}                     # id -> grados que está girada la etiqueta respecto al morro
+        self.ids_excluir_nivel = set()      # etiquetas de drones: no están en el suelo, no cuentan para nivelar
 
     # ---------- control ----------
     def iniciar(self, fuente):
@@ -342,7 +343,7 @@ class Camara:
 
     def _medir_inclinacion(self, etiquetas, ahora):
         try:
-            nueva = estimar_inclinacion(etiquetas)
+            nueva = estimar_inclinacion([e for e in etiquetas if e["id"] not in self.ids_excluir_nivel])
         except Exception:
             nueva = None
         if nueva is None:

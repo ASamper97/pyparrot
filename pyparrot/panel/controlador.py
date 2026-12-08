@@ -474,6 +474,9 @@ class Controlador:
         return self.camara.posicion(n)
 
     def _al_detectar(self, etiquetas):
+        # las etiquetas de los drones van más altas que el suelo (sobre el dron): no sirven para nivelar la cámara
+        if self.camara is not None:
+            self.camara.ids_excluir_nivel = {self.numero_etiqueta(a) for a in list(self.drones)} - {None}
         # cada 0,5 s, la posición de cada etiqueta vista queda en el registro (para medir desplazamientos)
         ahora = time.monotonic()
         if ahora - self._ultimo_registro_pos < 0.5:
