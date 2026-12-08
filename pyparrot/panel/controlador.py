@@ -972,7 +972,9 @@ class Controlador:
     # ---------------- mantener posición con la cámara (fase 3, parte 3) ----------------
     SUJECION_HZ = 20
     SUJECION_MAX_EDAD = 0.5      # s: una posición más vieja no sirve para corregir
-    SUJECION_PERDIDA_ATERRIZA = 3.0   # s sin ver la etiqueta en el aire -> aterriza
+    # s sin ver la etiqueta en el aire -> aterriza. Provisional (hito 3.3, no validado en vuelo): menos tiempo
+    # a ciegas = menos recorrido fuera de la imagen (deriva medida de 5-30 cm/s)
+    SUJECION_PERDIDA_ATERRIZA = 1.5
     # cm lejos de su sitio -> aterriza. Provisional (hito 3.3, no validado en vuelo): a la altura de vuelo la
     # cámara ve unos ±50 cm en el eje corto, así que el límite debe saltar antes de que el dron salga de la imagen
     SUJECION_MAX_DESVIO = 40.0
@@ -1072,7 +1074,7 @@ class Controlador:
                     pista = (". Se estaba alejando de su sitio a pesar de los toques: puede ser la orientación; "
                              "haz una «Prueba de respuesta»"
                              if getattr(d.control, "al_reves_seguidos", 0) or (len(ds) >= 2 and ds[-1] > ds[-2] + 3) else "")
-                    self.log("error", "%s: %.0f s sin ver su etiqueta: aterrizando%s" % (nombre, self.SUJECION_PERDIDA_ATERRIZA, pista))
+                    self.log("error", "%s: %.1f s sin ver su etiqueta: aterrizando%s" % (nombre, self.SUJECION_PERDIDA_ATERRIZA, pista))
                     self.evento(d, "sujecion_aterriza", "sin etiqueta")
                     d.control = None
                     d.encolar("aterrizar", d._aterrizar, urgente=True)

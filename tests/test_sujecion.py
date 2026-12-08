@@ -152,6 +152,23 @@ def test_si_pierde_la_etiqueta_deja_de_corregir_y_aterriza(ctl):
     assert esperar(lambda: d.vuelo() in ("landing", "landed"), 6)
 
 
+def test_sin_etiqueta_aterriza_a_los_1_5_s(ctl):
+    # umbral provisional del hito 3.3: deja de corregir enseguida y aterriza a los 1,5 s (antes 3 s)
+    assert Controlador.SUJECION_PERDIDA_ATERRIZA == 1.5
+    a = preparar(ctl)
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    d = ctl.drones[a[0]]
+    assert esperar(lambda: d.sujecion_estado == "corrigiendo", 6)
+    t0 = time.monotonic()
+    ctl.camara.lectura = lambda n: None
+    assert esperar(lambda: d.vuelo() in ("landing", "landed"), 4)
+    tardo = time.monotonic() - t0
+    print("de perder la etiqueta a aterrizar: %.2f s" % tardo)
+    assert 1.4 <= tardo <= 2.5, tardo
+    assert any("1.5 s sin ver su etiqueta" in e["texto"] for e in ctl.log_desde(0))
+
+
 def test_si_se_aleja_demasiado_aterriza(ctl):
     a = preparar(ctl)
     assert ctl.poner_sujecion(activa=True)["ok"]
