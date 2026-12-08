@@ -159,6 +159,8 @@ def crear_handler(ctl):
                 "/api/camara/iniciar": lambda: ctl.camara_iniciar(p.get("fuente")),
                 "/api/camara/detener": lambda: ctl.camara_detener(),
                 "/api/camara/foto": lambda: ctl.camara_foto(),
+                "/api/camara/ajustes": lambda: ctl.camara_ajustes(p.get("lado_cm")),
+                "/api/camara/orientacion": lambda: ctl.fijar_orientacion(),
                 "/api/sujecion": lambda: ctl.poner_sujecion(p.get("activa"), p.get("fuerza")),
                 "/api/compensacion": lambda: ctl.ajustar_compensacion(p.get("address", ""), p.get("eje", ""),
                                                                     p.get("delta"), p.get("valor")),

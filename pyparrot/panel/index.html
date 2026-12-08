@@ -210,6 +210,11 @@
       <button id="camOff">Detener</button>
       <button id="camFoto" title="Guarda la imagen tal como llega de la cámara en la carpeta registros">Guardar foto</button>
       <div class="sep"></div>
+      <select id="tagSize" title="Medida real del cuadrado negro de las etiquetas, medida con una regla">
+        <option value="5">Etiquetas de 5 cm</option><option value="4">Etiquetas de 4 cm</option>
+      </select>
+      <button id="fijarOri" title="Pon los drones en el suelo con el morro mirando hacia ARRIBA de la imagen y pulsa: el panel aprende cómo está girada la etiqueta de cada uno">Fijar orientación</button>
+      <div class="sep"></div>
       <button id="holdBtn" title="Con la cámara, el panel corrige la deriva de cada dron y lo mantiene en su sitio">Mantener posición: no</button>
       <select id="holdFuerza" title="Cuánto corrige: «Suave» si oscila, «Fuerte» si no llega a frenar la deriva">
         <option value="0.6">Suave</option><option value="1" selected>Normal</option><option value="1.4">Fuerte</option>
@@ -398,6 +403,12 @@ function renderCam() {
     info.textContent = cam.error ? cam.error : "";
   }
   renderNivel(cam);
+  $("#fijarOri").disabled = !cam.activa;
+  if (cam.lado_cm && document.activeElement !== $("#tagSize")) {
+    const v = String(cam.lado_cm);
+    if (![...$("#tagSize").options].some(o => o.value === v)) $("#tagSize").add(new Option("Etiquetas de " + v.replace(".", ",") + " cm", v));
+    $("#tagSize").value = v;
+  }
   $("#camOn").disabled = !!cam.activa;
   $("#camOff").disabled = !cam.activa;
   $("#camFoto").disabled = !cam.activa;
@@ -532,6 +543,8 @@ $("#camBuscar").onclick = async () => {
 $("#camOn").onclick = () => api("/api/camara/iniciar", { fuente: $("#camSel").value });
 $("#camOff").onclick = () => api("/api/camara/detener", {});
 $("#camFoto").onclick = () => api("/api/camara/foto", {});
+$("#tagSize").onchange = () => api("/api/camara/ajustes", { lado_cm: parseFloat($("#tagSize").value) });
+$("#fijarOri").onclick = () => api("/api/camara/orientacion", {});
 $("#holdBtn").onclick = () => api("/api/sujecion", { activa: !(state.sujecion && state.sujecion.activa), fuerza: parseFloat($("#holdFuerza").value) });
 $("#holdFuerza").onchange = () => api("/api/sujecion", { fuerza: parseFloat($("#holdFuerza").value) });
 

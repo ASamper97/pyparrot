@@ -492,7 +492,78 @@ class Controlador:
         if self.camara is None:
             from pyparrot.panel.vision import Camara
             self.camara = Camara(al_detectar=self._al_detectar)
+            self._aplicar_ajustes_camara()
         return self.camara
+
+    # ---- ajustes de las etiquetas: tamaño impreso y cómo está girada cada una en su dron ----
+    def _ruta_ajustes_camara(self):
+        carpeta = os.path.dirname(os.path.abspath(self.archivo_etiquetas))
+        return os.path.join(carpeta, "camara_simulada.json" if self.simulado else "camara.json")
+
+    def _leer_ajustes_camara(self):
+        ajustes = {"lado_cm": 5.0, "giros": {}}
+        try:
+            with open(self._ruta_ajustes_camara(), encoding="utf-8") as f:
+                datos = json.load(f)
+            ajustes["lado_cm"] = float(datos.get("lado_cm", 5.0))
+            ajustes["giros"] = {str(k): float(v) for k, v in (datos.get("giros") or {}).items()}
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        return ajustes
+
+    def _guardar_ajustes_camara(self, ajustes):
+        with open(self._ruta_ajustes_camara(), "w", encoding="utf-8") as f:
+            json.dump(ajustes, f, ensure_ascii=False, indent=1)
+
+    def _aplicar_ajustes_camara(self):
+        a = self._leer_ajustes_camara()
+        if self.camara is not None:
+            self.camara.lado_cm = a["lado_cm"]
+            self.camara.giros = {int(k): v for k, v in a["giros"].items()}
+        return a
+
+    def camara_ajustes(self, lado_cm):
+        try:
+            lado = float(lado_cm)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Tamaño de etiqueta no válido"}
+        if not 2.0 <= lado <= 15.0:
+            return {"ok": False, "error": "El tamaño de la etiqueta debe estar entre 2 y 15 cm"}
+        a = self._leer_ajustes_camara()
+        a["lado_cm"] = lado
+        self._guardar_ajustes_camara(a)
+        self._aplicar_ajustes_camara()
+        self.log("info", "Etiquetas de %s cm: las distancias se calculan con ese tamaño" % ("%g" % lado).replace(".", ","))
+        self.evento(None, "etiqueta_lado", str(lado))
+        return {"ok": True}
+
+    def fijar_orientacion(self):
+        """Con los drones en el suelo y el morro hacia arriba de la imagen: aprende cómo está girada cada etiqueta."""
+        cam = self.camara
+        if cam is None or not cam.activa:
+            return {"ok": False, "error": "Inicia la cámara antes de fijar la orientación"}
+        if any(d.en_vuelo() for d in self.drones.values()):
+            return {"ok": False, "error": "Aterriza todos los drones antes de fijar la orientación"}
+        ahora = time.monotonic()
+        vistas = [e for e in list(cam.etiquetas.values()) if ahora - e["visto"] < 0.5]
+        if not vistas:
+            return {"ok": False, "error": "La cámara no ve ninguna etiqueta ahora mismo"}
+        a = self._leer_ajustes_camara()
+        nombres = {}
+        for d in self.drones.values():
+            n = self.numero_etiqueta(d.address)
+            if n is not None:
+                nombres[n] = self.nombre(d.address)
+        for e in sorted(vistas, key=lambda e: e["id"]):
+            crudo = e.get("rumbo_crudo", e["rumbo"])
+            giro = round(((crudo + 180.0) % 360.0) - 180.0, 1)     # de -180 a 180
+            a["giros"][str(e["id"])] = giro
+            quien = nombres.get(e["id"], "Etiqueta %d" % e["id"])
+            self.log("ok", "%s: etiqueta girada %s° respecto al morro; corregido" % (quien, ("%.0f" % giro)))
+        self._guardar_ajustes_camara(a)
+        self._aplicar_ajustes_camara()
+        self.evento(None, "orientacion", " ".join("%s=%s" % kv for kv in sorted(a["giros"].items())))
+        return {"ok": True, "giros": a["giros"]}
 
     def camara_fuentes(self):
         try:

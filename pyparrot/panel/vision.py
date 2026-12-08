@@ -157,6 +157,7 @@ class FuenteSimulada:
         self.drones = {i: [(-60 + 30 * (i - 1)), 0.0, 0.0, 0.0, 0.0] for i in range(1, 6)}
         self.t = time.monotonic()
         self._historia = collections.deque(maxlen=60)    # (t, {num: (x, y, rumbo)}) para el retraso
+        self.giro_etiqueta = {}                          # num -> grados que está girada la etiqueta en el dron
 
     @staticmethod
     def _sim(numero):
@@ -211,7 +212,8 @@ class FuenteSimulada:
                 break
         frame = self.fondo.copy()
         for num, pos in vista.items():
-            self._pintar(frame, num, pos)
+            g = self.giro_etiqueta.get(num, 0.0)
+            self._pintar(frame, num, (pos[0], pos[1], pos[2] + g))
         time.sleep(1 / 20.0)
         return True, frame
 
@@ -292,6 +294,8 @@ class Camara:
         self.etiquetas = {}                 # id -> dict con su última detección y 'visto' (monotonic)
         self.inclinacion = None             # {"x", "y", "n"} suavizado, con etiquetas en el suelo
         self._t_inclinacion = 0.0
+        self.lado_cm = LADO_ETIQUETA_CM     # tamaño real del cuadrado negro impreso
+        self.giros = {}                     # id -> grados que está girada la etiqueta respecto al morro
 
     # ---------- control ----------
     def iniciar(self, fuente):
@@ -327,6 +331,8 @@ class Camara:
             "cm_por_px": round(self.cm_por_px, 3) if self.cm_por_px else None,
             "zona_cm": [round(self.ancho * self.cm_por_px), round(self.alto * self.cm_por_px)]
             if self.cm_por_px and self.ancho else None,
+            "lado_cm": self.lado_cm,
+            "giros": {str(k): v for k, v in self.giros.items()},
             "inclinacion": ({k: (round(v, 1) if isinstance(v, float) else v) for k, v in self.inclinacion.items()}
                             if self.inclinacion and ahora - self._t_inclinacion < 1.5 else None),
             "etiquetas": [{"id": e["id"], "x": e["x"], "y": e["y"], "rumbo": e["rumbo"],
@@ -382,7 +388,7 @@ class Camara:
         cap = None
         try:
             if self.fuente == "sim":
-                cap = FuenteSimulada()
+                cap = self.simulada = FuenteSimulada()
             else:
                 cap = abrir_camara(int(self.fuente))
             if cap is None:
@@ -398,8 +404,13 @@ class Camara:
                     continue
                 self.error = None
                 self.alto, self.ancho = frame.shape[:2]
-                etiquetas, cm_por_px = detectar(frame, detector)
+                etiquetas, cm_por_px = detectar(frame, detector, self.lado_cm)
                 ahora = time.monotonic()
+                giros = self.giros
+                for e in etiquetas:
+                    # el rumbo del dron = el de la etiqueta menos lo girada que se pegó ("Fijar orientación")
+                    e["rumbo_crudo"] = e["rumbo"]
+                    e["rumbo"] = round((e["rumbo"] - giros.get(e["id"], 0.0)) % 360.0, 1)
                 if cm_por_px and math.isfinite(cm_por_px):
                     # escala suavizada (todas las etiquetas a la misma altura)
                     self.cm_por_px = cm_por_px if self.cm_por_px is None else 0.8 * self.cm_por_px + 0.2 * cm_por_px

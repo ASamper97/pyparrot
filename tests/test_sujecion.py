@@ -156,3 +156,36 @@ def test_si_se_aleja_demasiado_aterriza(ctl):
         return e
     ctl.camara.lectura = lejos
     assert esperar(lambda: d.vuelo() in ("landing", "landed"), 4)
+
+
+def test_etiqueta_girada_45_se_corrige_con_fijar_orientacion(ctl):
+    a = preparar(ctl)
+    sim = ctl.camara.simulada
+    sim.giro_etiqueta[1] = 45.0                  # Dron 1 con la etiqueta pegada en rombo (el morro sigue a 0°)
+    assert esperar(lambda: abs(ctl.posicion_dron(a[0])["rumbo"] - 45) < 3)
+    assert ctl.fijar_orientacion()["ok"]
+    assert esperar(lambda: ctl.posicion_dron(a[0])["rumbo"] < 3 or ctl.posicion_dron(a[0])["rumbo"] > 357)
+    # se guarda y se vuelve a aplicar al reiniciar la cámara
+    assert ctl._leer_ajustes_camara()["giros"]["1"] == pytest.approx(45, abs=3)
+    # y con la etiqueta girada, «Mantener posición» sigue funcionando
+    p0 = ctl.posicion_dron(a[0])
+    assert ctl.poner_sujecion(activa=True)["ok"]
+    assert ctl.despegar([a[0]])["ok"]
+    assert esperar(lambda: ctl.drones[a[0]].vuelo() == "hovering")
+    time.sleep(7)
+    p = ctl.posicion_dron(a[0])
+    assert math.hypot(p["x"] - p0["x"], p["y"] - p0["y"]) < 12, (p0, p)
+    ctl.aterrizar(None)
+
+
+def test_tamano_de_etiqueta(ctl):
+    a = preparar(ctl)
+    x5 = ctl.posicion_dron(a[0])["x"]
+    assert ctl.camara_ajustes(4)["ok"]
+    assert esperar(lambda: abs(ctl.posicion_dron(a[0])["x"] - x5 * 0.8) < 1.5)
+    assert ctl.camara_ajustes("nada")["ok"] is False
+    assert ctl.fijar_orientacion()["ok"]
+    ctl.despegar([a[0]])
+    assert esperar(lambda: ctl.drones[a[0]].en_vuelo())
+    assert ctl.fijar_orientacion()["ok"] is False        # con drones en el aire no
+    ctl.aterrizar(None)
