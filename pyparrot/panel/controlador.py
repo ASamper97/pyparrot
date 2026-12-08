@@ -407,7 +407,7 @@ class Dron:
 
 def analizar_respuesta(muestras, fuerza_pct=30, duracion=1.0):
     """
-    Analiza la "Prueba de respuesta": un empujón hacia delante y otro hacia la derecha, cada uno de
+    Analiza la "Prueba de respuesta": empujones hacia delante, atrás, derecha e izquierda, cada uno de
     `duracion` s, con pausas. Para cada empujón compara la velocidad justo antes (cuando aún no ha hecho
     efecto) con la del final (cuando ya ha hecho efecto, contando ~0,3-0,4 s de retraso):
         cambio de velocidad = respuesta a la orden, ya sin la deriva que traía.
@@ -432,18 +432,30 @@ def analizar_respuesta(muestras, fuerza_pct=30, duracion=1.0):
             return None
         return np.polyfit(t[w], px[w], 1)[0], np.polyfit(t[w], py[w], 1)[0]
 
-    resultados = {}
-    for fase, ang_orden in (("delante", 0.0), ("derecha", 90.0)):
+    def cambio(fase):
         idx = [i for i, s_ in enumerate(m) if s_[1] == fase]
         if not idx:
-            continue
+            return None
         ti = m[idx[0]][0]
         rumbo = float(np.median([m[i][4] for i in idx]))
         antes = velocidad(ti - 0.5, ti + 0.15)
-        despues = velocidad(ti + duracion - 0.3, ti + duracion + 0.35)
+        despues = velocidad(ti + duracion - 0.2, ti + duracion + 0.6)
         if antes is None or despues is None:
+            return None
+        return despues[0] - antes[0], despues[1] - antes[1], rumbo
+
+    resultados = {}
+    for fase, contraria, ang_orden in (("delante", "atras", 0.0), ("derecha", "izquierda", 90.0)):
+        a_, b_ = cambio(fase), cambio(contraria)
+        if a_ is not None and b_ is not None:
+            # (respuesta + deriva) - (-respuesta + deriva) = 2 * respuesta
+            dvx, dvy, rumbo = (a_[0] - b_[0]) / 2, (a_[1] - b_[1]) / 2, (a_[2] + b_[2]) / 2
+        elif a_ is not None:
+            dvx, dvy, rumbo = a_
+        elif b_ is not None:
+            dvx, dvy, rumbo = -b_[0], -b_[1], b_[2]
+        else:
             continue
-        dvx, dvy = despues[0] - antes[0], despues[1] - antes[1]
         modulo = math.hypot(dvx, dvy)
         # dirección del cambio en el sistema del rumbo (0 = hacia su flecha, sentido horario)
         ang = math.degrees(math.atan2(dvx, dvy)) - rumbo
@@ -1112,13 +1124,15 @@ class Controlador:
                                         c.vel[0], c.vel[1], c.salida[0], c.salida[1]), d.bateria(), v)
 
     # ---------------- prueba de respuesta: hacia dónde y con cuánta fuerza responde a cada orden ----------------
-    PRUEBA_ESPERA = 1.5        # s quieto tras quedarse en el aire (pasa el tirón del despegue)
+    PRUEBA_ESPERA = 4.0        # s quieto tras quedarse en el aire: el tirón del despegue dura ~2,5 s
     PRUEBA_FUERZA = 30         # % de inclinación de cada empujón
     PRUEBA_EMPUJON = 1.0       # s que dura cada empujón (bastante más que el retraso de ~0,4 s)
     PRUEBA_PAUSA = 2.0         # s entre empujones: el Mambo se estabiliza solo
     PRUEBA_MAX_DESVIO = 90.0   # cm desde donde despegó -> se corta y aterriza
     # un empujón por eje: con eso se ve hacia dónde responde cada uno (y si uno va al revés que el otro)
-    PRUEBA_FASES = (("delante", 0, 1), ("derecha", 1, 0))
+    # cada eje en los dos sentidos: lo que el dron haga por su cuenta (deriva, tirón) sale igual en los dos y se
+    # cancela al restarlos; la respuesta a la orden sale con signo contrario y se suma
+    PRUEBA_FASES = (("delante", 0, 1), ("atras", 0, -1), ("derecha", 1, 0), ("izquierda", -1, 0))
 
     def prueba_respuesta(self, addresses):
         sel = self._sel(addresses or [])
@@ -1143,8 +1157,8 @@ class Controlador:
             return r
         d.prueba_activa = True
         threading.Thread(target=self._hilo_prueba, args=(d, n, (p["x"], p["y"])), name="prueba", daemon=True).start()
-        self.log("info", "Prueba de respuesta de %s: espera %.1f s quieto, empujón de %d %% hacia delante durante %.0f s, "
-                         "pausa, y otro hacia la derecha; después aterriza solo"
+        self.log("info", "Prueba de respuesta de %s: espera %.1f s quieto y da empujones de %d %% durante %.0f s hacia "
+                         "delante, atrás, derecha e izquierda, con pausas; después aterriza solo"
                  % (self.nombre(d.address), self.PRUEBA_ESPERA, self.PRUEBA_FUERZA, self.PRUEBA_EMPUJON))
         return {"ok": True}
 

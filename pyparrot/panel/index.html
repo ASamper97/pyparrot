@@ -691,8 +691,8 @@ $("#pruebaBtn").onclick = async () => {
   $("#mModo").style.display = "none";
   $("#mGo").textContent = "Empezar prueba";
   $("#mTitle").textContent = "Prueba de respuesta" + (sd.length === 1 ? ": " + droneName(sd[0]) : "");
-  $("#mSub").innerHTML = "Despega, espera 1,5 s a que pase el tirón, recibe un empujón de 1 s hacia delante, una pausa, " +
-    "y otro de 1 s hacia la derecha. Unos 8 s en el aire; luego aterriza solo. Se moverá unos 20-40 cm en cada empujón. " +
+  $("#mSub").innerHTML = "Despega, espera 4 s a que pase el tirón y recibe empujones de 1 s hacia delante, atrás, derecha e izquierda, " +
+    "con pausas. Unos 16 s en el aire; luego aterriza solo. Se moverá unos 20-40 cm en cada empujón. " +
     "Al acabar, el registro dice si responde bien, al revés, girado o con un eje invertido. Deja al menos 1,5 m libres alrededor.";
   $("#mList").textContent = sd.map(d => droneName(d) + (d.bateria != null ? " (" + d.bateria + "%)" : "")).join(" · ");
   const probs = [];

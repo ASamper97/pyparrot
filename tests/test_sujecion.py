@@ -211,6 +211,7 @@ def test_orientacion_al_reves_aterriza_enseguida(ctl):
 
 def test_prueba_de_respuesta(ctl):
     a = preparar(ctl)
+    ctl.camara.simulada.DERIVA_CM_S = 3.0      # la prueba dura ~17 s: con más deriva se sale del campo
     assert ctl.prueba_respuesta([a[0], a[1]])["ok"] is False          # solo un dron
     ctl.poner_sujecion(activa=True)
     assert ctl.prueba_respuesta([a[0]])["ok"] is False                 # con «Mantener posición» activado no
@@ -218,7 +219,7 @@ def test_prueba_de_respuesta(ctl):
     assert ctl.prueba_respuesta([a[0]])["ok"]
     d = ctl.drones[a[0]]
     assert esperar(lambda: d.prueba_activa, 3)
-    assert esperar(lambda: not d.prueba_activa, 25)
+    assert esperar(lambda: not d.prueba_activa, 40)
     assert esperar(lambda: d.vuelo() == "landed", 8)
     textos = [e["texto"] for e in ctl.log_desde(0)]
     print("\n".join(t for t in textos if "prueba de respuesta" in t))
@@ -229,12 +230,13 @@ def test_prueba_de_respuesta(ctl):
 def test_prueba_detecta_respuesta_al_reves(ctl):
     # etiqueta girada 180° sin «Fijar orientación»: la prueba debe decir que responde al revés
     a = preparar(ctl)
+    ctl.camara.simulada.DERIVA_CM_S = 3.0      # la prueba dura ~17 s: con más deriva se sale del campo
     ctl.camara.simulada.giro_etiqueta[1] = 180.0
     assert esperar(lambda: abs(ctl.posicion_dron(a[0])["rumbo"] - 180) < 3)
     assert ctl.prueba_respuesta([a[0]])["ok"]
     d = ctl.drones[a[0]]
     assert esperar(lambda: d.prueba_activa, 3)
-    assert esperar(lambda: not d.prueba_activa, 25)
+    assert esperar(lambda: not d.prueba_activa, 40)
     res = ctl.ultima_prueba[a[0]]
     print(res["texto"])
     assert res["veredicto"] == "al_reves" and abs(abs(res["giro"]) - 180) < 20, res
@@ -255,10 +257,11 @@ def test_mantener_espera_a_que_pase_el_tiron(ctl):
 def test_prueba_girada_60_y_aplicar_resultado(ctl):
     # etiqueta pegada girada 60°: la prueba lo mide, «Aplicar resultado» lo corrige y la siguiente sale bien
     a = preparar(ctl)
+    ctl.camara.simulada.DERIVA_CM_S = 3.0      # la prueba dura ~17 s: con más deriva se sale del campo
     ctl.camara.simulada.giro_etiqueta[1] = 60.0
     d = ctl.drones[a[0]]
     assert ctl.prueba_respuesta([a[0]])["ok"]
-    assert esperar(lambda: d.prueba_activa, 3) and esperar(lambda: not d.prueba_activa, 25)
+    assert esperar(lambda: d.prueba_activa, 3) and esperar(lambda: not d.prueba_activa, 40)
     res = ctl.ultima_prueba[a[0]]
     print(res["texto"])
     assert res["veredicto"] == "girado" and abs(res["giro"] + 60) < 15, res
@@ -269,7 +272,7 @@ def test_prueba_girada_60_y_aplicar_resultado(ctl):
     time.sleep(1)
     r = ctl.prueba_respuesta([a[0]])
     assert r["ok"], r
-    assert esperar(lambda: d.prueba_activa, 3) and esperar(lambda: not d.prueba_activa, 25)
+    assert esperar(lambda: d.prueba_activa, 3) and esperar(lambda: not d.prueba_activa, 40)
     res = ctl.ultima_prueba[a[0]]
     print(res["texto"])
     assert res["veredicto"] == "bien", res
@@ -294,3 +297,27 @@ def test_analisis_detecta_un_eje_invertido():
     res = analizar_respuesta(muestras, 30, 1.0)
     print(res["texto"])
     assert res["veredicto"] == "espejo", res
+
+
+def test_analisis_ida_y_vuelta_cancela_el_tiron():
+    # el dron tiene una deriva propia que lo empuja hacia atrás todo el rato (más fuerte que la respuesta):
+    # mirando solo "delante" parecería que va al revés; con delante/atrás se cancela y sale "bien"
+    from pyparrot.panel.controlador import analizar_respuesta
+    muestras, x, y, vx, vy, t = [], 0.0, 0.0, 0.0, 0.0, 0.0
+    plan = [("espera", 0, 0, 1.0)]
+    for fase, r, p in (("delante", 0, 30), ("atras", 0, -30), ("derecha", 30, 0), ("izquierda", -30, 0)):
+        plan += [(fase, r, p, 1.0), ("pausa", 0, 0, 2.0)]
+    hist = []
+    for fase, roll, pitch, dur in plan:
+        fin = t + dur
+        while t < fin:
+            hist.append((t, roll, pitch))
+            r_, p_ = next(((r, p) for (tt, r, p) in reversed(hist) if tt <= t - 0.3), (0, 0))
+            tiron = -25.0                                    # cm/s² hacia -y todo el vuelo
+            vx += (0.6 * r_) * 0.033
+            vy += (0.6 * p_ + tiron) * 0.033
+            x += vx * 0.033; y += vy * 0.033; t += 0.033
+            muestras.append((t, fase, round(x, 1), round(y, 1), 0.0, roll, pitch))
+    res = analizar_respuesta(muestras, 30, 1.0)
+    print(res["texto"])
+    assert res["veredicto"] == "bien", res
